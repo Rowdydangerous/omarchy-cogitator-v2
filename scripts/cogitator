@@ -37,10 +37,6 @@ readonly STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 readonly CONFIG_DIR="$CONFIG_HOME/cogitator-v2"
 readonly CONF_FILE="$CONFIG_DIR/cogitator.conf"
 readonly CONFIG_JSON="$CONFIG_DIR/config.json"
-readonly CRT_AUTO_SCRIPT="$CONFIG_DIR/crt-auto.py"
-readonly CRT_AUTO_UNIT="cogitator-crt-auto.service"
-readonly SYSTEMD_USER_DIR="$CONFIG_HOME/systemd/user"
-readonly CRT_AUTO_UNIT_FILE="$SYSTEMD_USER_DIR/$CRT_AUTO_UNIT"
 readonly STATE_DIR="$STATE_HOME/cogitator-v2"
 readonly SNAPSHOT="$STATE_DIR/snapshot.json"
 readonly BACKUP_ROOT="$STATE_DIR/backups"
@@ -257,22 +253,13 @@ ensure_crt_auto_service() {
     remove_crt_auto_service
     return 0
   fi
-  [[ -f $SOURCE_DIR/systemd/$CRT_AUTO_UNIT ]] || return 0
-  mkdir -p "$SYSTEMD_USER_DIR"
-  install -m 0755 "$SOURCE_DIR/scripts/crt-auto.py" "$CRT_AUTO_SCRIPT"
-  install -m 0644 "$SOURCE_DIR/systemd/$CRT_AUTO_UNIT" "$CRT_AUTO_UNIT_FILE"
-  systemctl --user daemon-reload >/dev/null 2>&1 || true
-  systemctl --user enable "$CRT_AUTO_UNIT" >/dev/null 2>&1 || true
-  systemctl --user restart "$CRT_AUTO_UNIT" >/dev/null 2>&1 || true
+  [[ -f $STATE_DIR/suite.json ]] &&
+    [[ $(jq -r '.phase' "$STATE_DIR/suite.json") == active ]] || return 0
+  python3 "$SOURCE_DIR/scripts/crt-auto-service.py" install
 }
 
 remove_crt_auto_service() {
-  if [[ -f $CRT_AUTO_UNIT_FILE ]] || systemctl --user is-active --quiet "$CRT_AUTO_UNIT" 2>/dev/null; then
-    # SIGTERM makes the watcher restore any suspended shader before exit.
-    systemctl --user disable --now "$CRT_AUTO_UNIT" >/dev/null 2>&1 || true
-    rm -f "$CRT_AUTO_UNIT_FILE"
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
-  fi
+  python3 "$SOURCE_DIR/scripts/crt-auto-service.py" remove
 }
 
 render_crt_frag() {
@@ -408,7 +395,6 @@ prepare_config() {
   mkdir -p "$CONFIG_DIR" "$HOME/.local/bin"
   [[ -f $CONF_FILE ]] || install -m 0644 "$SOURCE_DIR/config/cogitator.conf.example" "$CONF_FILE"
   install -m 0755 "$SOURCE_DIR/scripts/cogitator-menu" "$CONFIG_DIR/cogitator-menu"
-  install -m 0755 "$SOURCE_DIR/scripts/crt-auto.py" "$CRT_AUTO_SCRIPT"
   # Convenience on PATH; points at this repo, removed on uninstall.
   ln -sf "$SOURCE_DIR/scripts/cogitator" "$HOME/.local/bin/cogitator"
   render_config_json
@@ -418,6 +404,21 @@ prepare_config() {
 install_keybinding() {
   [[ -f $BINDINGS_FILE ]] || fail "no Hyprland bindings file at $BINDINGS_FILE"
   if grep -qF -- "$BIND_BEGIN" "$BINDINGS_FILE"; then
+    # Upgrade the owned block without replacing surrounding user bindings.
+    if ! grep -qF 'Cogitator applications' "$BINDINGS_FILE"; then
+      cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
+      python3 - "$BINDINGS_FILE" "$BIND_END" "$CONFIG_DIR/cogitator-menu apps" <<'PY'
+import json
+from pathlib import Path
+import sys
+path, end, command = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+raw = path.read_text()
+if raw.count(end) != 1:
+    raise SystemExit("Ambiguous managed keybinding block; preserved")
+binding = 'o.rebind("SUPER + ALT + SPACE", "Cogitator applications", ' + json.dumps(command) + ')\n'
+path.write_text(raw.replace(end, binding + end, 1))
+PY
+    fi
     printf 'Cogitator SUPER+SPACE route already installed.\n'
     return
   fi
@@ -430,6 +431,7 @@ $BIND_BEGIN
 -- delete this block (or run \`cogitator uninstall\`) to restore stock keys.
 hl.unbind("SUPER + SPACE")
 o.bind("SUPER + SPACE", "Cogitator menu", "$CONFIG_DIR/cogitator-menu")
+o.rebind("SUPER + ALT + SPACE", "Cogitator applications", "$CONFIG_DIR/cogitator-menu apps")
 $BIND_END
 EOF
   printf 'SUPER+SPACE now routes via cogitator-menu (backup of bindings saved).\n'
@@ -617,6 +619,7 @@ _unit_enable() {
 # Runs INSIDE the detached unit: disable plugin, restore theme, clear snapshot.
 _unit_disable() {
   set -euo pipefail
+  remove_crt_auto_service
   python3 "$SOURCE_DIR/scripts/palette-background.py" remember
   local plugin_dst="$1" theme_dst="$2" previous="$3" previous_bg="$4" snapshot="$5" herald_clone="${6:-}" herald_backup="${7:-}" menu_clone="${8:-}" menu_backup="${9:-}"
   local suite_restore=false
@@ -637,7 +640,6 @@ _unit_disable() {
     python3 "$SOURCE_DIR/scripts/cogitator-suite.py" disable
   fi
   remove_crt_snippet || true
-  remove_crt_auto_service || true
   remove_window_chamfer || true
   omarchy theme set "$previous"
   if [[ -n $previous_bg ]]; then set_background_if_changed "$previous_bg" || true; fi
@@ -685,7 +687,6 @@ cmd_enable() {
   install_keybinding
   ensure_crt_snippet
   ensure_window_chamfer
-  ensure_crt_auto_service
   queue_transition bash -c 'source "$0/scripts/cogitator" --unit-enable' "$SOURCE_DIR"
   printf 'Transition queued. Theme/plugin apply in background; check `cogitator status`.\nDisable any time: cogitator disable\n'
 }
@@ -727,6 +728,7 @@ repair_menus_to_stock() {
 
 cmd_disable() {
   local previous previous_bg
+  remove_crt_auto_service
   if [[ ! -f $SNAPSHOT ]]; then
     if [[ -f $STATE_DIR/suite.json ]]; then
       python3 "$SOURCE_DIR/scripts/cogitator-suite.py" disable
@@ -793,6 +795,7 @@ cmd_apply() {
     printf 'Settings saved for the next engagement.\n'
     return
   fi
+  remove_crt_auto_service
   ensure_crt_snippet
   ensure_window_chamfer
   ensure_crt_auto_service
@@ -814,14 +817,15 @@ cmd_settings_apply() {
   if (( $# == 0 )); then crt=true; corners=true; auto=true; fi
   for key in "$@"; do
     case "$key" in
-      CRT_GLOBAL|CRT_INTENSITY) crt=true ;;
-      CRT_AUTO_VIDEO) auto=true ;;
+      CRT_GLOBAL|CRT_INTENSITY) crt=true; auto=true ;;
+      CRT_AUTO_VIDEO|CRT_AUTO_VIDEO_CLASSES) auto=true ;;
       WINDOW_CHAMFER|WINDOW_CORNER) corners=true ;;
     esac
   done
+  if $auto || $corners; then remove_crt_auto_service; fi
   if $crt; then render_crt_frag; ensure_crt_snippet; fi
   if $corners; then ensure_window_chamfer; fi
-  if $auto; then ensure_crt_auto_service; fi
+  if $auto || $corners; then ensure_crt_auto_service; fi
   printf 'Settings applied live; shell kept running.\n'
 }
 
@@ -873,11 +877,10 @@ cmd_uninstall() {
   if [[ -L $HOME/.local/bin/cogitator && $(readlink "$HOME/.local/bin/cogitator") == "$SOURCE_DIR/scripts/cogitator" ]]; then
     rm -f "$HOME/.local/bin/cogitator"
   fi
+  remove_crt_auto_service
   remove_crt_snippet || true
-  remove_crt_auto_service || true
   remove_window_chamfer || true
   remove_keybinding
-  rm -f "$CRT_AUTO_SCRIPT"
   if [[ ${1:-} == --purge ]]; then
     rm -rf "$CONFIG_DIR" "$STATE_DIR"
     printf 'Configuration purged.\n'

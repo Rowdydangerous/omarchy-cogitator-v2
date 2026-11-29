@@ -1,239 +1,271 @@
 #!/usr/bin/env python3
-"""Suspend the compositor CRT shader while a video is fullscreen.
-
-Watches Hyprland's event socket, and when the active window is fullscreen and
-belongs to a video player or browser (CRT_AUTO_VIDEO_CLASSES), clears
-decoration:screen_shader with a live hl.config() call. Restores the previous
-shader when the fullscreen window goes away.
-
-This is deliberately runtime-only: it never edits looknfeel.lua or the
-Cogitator config, so the user's CRT_GLOBAL preference is untouched.
-"""
-from __future__ import annotations
-
-import glob
+"""Temporarily suspend only Cogitator's compositor shader for fullscreen video."""
+import hashlib
 import json
 import os
+from pathlib import Path
 import select
+import shlex
 import signal
 import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
 CONF = CONFIG_HOME / "cogitator-v2/cogitator.conf"
 FRAG = CONFIG_HOME / "cogitator-v2/crt.frag"
+STATE = STATE_HOME / "cogitator-v2"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-
-# Classes that count as video when fullscreen. Override with
-# CRT_AUTO_VIDEO_CLASSES in cogitator.conf; "*" means any fullscreen window.
-DEFAULT_CLASSES = [
+DEFAULT_CLASSES = {
     "mpv", "vlc", "celluloid", "haruna", "totem", "smplayer", "kodi",
-    "plex", "jellyfin", "stremio", "freetube",
-    "firefox", "chromium", "google-chrome", "chrome", "brave",
-    "brave-browser", "microsoft-edge", "opera", "vivaldi", "vivaldi-stable",
-    "zen", "zen-browser", "librewolf", "floorp", "waterfox", "qutebrowser",
-    "epiphany",
-]
+    "plex", "jellyfin", "stremio", "freetube", "firefox", "chromium",
+    "google-chrome", "chrome", "brave", "brave-browser", "microsoft-edge",
+    "opera", "vivaldi", "vivaldi-stable", "zen", "zen-browser", "librewolf",
+    "floorp", "waterfox", "qutebrowser", "epiphany",
+}
 RELEVANT_EVENTS = {
-    "fullscreen", "activewindow", "openwindow", "closewindow",
-    "workspace", "focusedmon", "movewindow",
+    "fullscreen", "activewindow", "activewindowv2", "openwindow", "closewindow",
+    "workspace", "focusedmon", "movewindow", "configreloaded",
 }
 
 
-def log(message: str) -> None:
-    print(f"crt-auto: {message}", flush=True)
-
-
-def read_conf() -> str:
+def read_settings():
+    """Use the same shell-style quoting/comments as the settings backend."""
     try:
-        return CONF.read_text()
+        raw = CONF.read_text()
     except OSError:
-        return ""
-
-
-def conf_value(raw: str, key: str, default: str = "") -> str:
+        return {}
+    values = {}
     for line in raw.splitlines():
         if "=" not in line or line.lstrip().startswith("#"):
             continue
-        name, value = line.split("=", 1)
-        if name.strip() != key:
+        key, value = line.split("=", 1)
+        try:
+            values[key.strip()] = " ".join(shlex.split(value, comments=True))
+        except ValueError:
             continue
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        return value
-    return default
+    return values
 
 
-def conf_bool(raw: str, key: str, default: bool = False) -> bool:
-    return conf_value(raw, key, "true" if default else "false").lower() in (
-        "1", "true", "yes", "on",
-    )
+def boolean(values, key, default=False):
+    return str(values.get(key, default)).lower() in ("true", "yes", "1", "on")
 
 
-def find_socket() -> str:
-    signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-    if signature:
-        candidate = RUNTIME / "hypr" / signature / ".socket2.sock"
-        if candidate.exists():
-            return str(candidate)
-    candidates = glob.glob(str(RUNTIME / "hypr" / "*" / ".socket2.sock"))
-    if not candidates:
-        return ""
-    return max(candidates, key=os.path.getmtime)
-
-
-def hyprctl_json(*args: str) -> dict:
+def engaged():
     try:
-        result = subprocess.run(
-            ["hyprctl", "-j", *args],
-            capture_output=True, text=True, timeout=3,
-        )
-        return json.loads(result.stdout or "{}")
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-        return {}
+        journal = json.loads((STATE / "suite.json").read_text())
+        return journal.get("phase") == "active"
+    except (OSError, ValueError):
+        return False
 
 
-def current_shader() -> str:
-    try:
-        result = subprocess.run(
-            ["hyprctl", "getoption", "decoration:screen_shader"],
-            capture_output=True, text=True, timeout=3,
-        )
-        for line in result.stdout.splitlines():
-            if line.startswith("str:"):
-                return line[4:].strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return ""
+def watching_allowed():
+    values = read_settings()
+    return engaged() and boolean(values, "CRT_AUTO_VIDEO") and boolean(values, "CRT_GLOBAL", True)
 
 
-def set_shader(path: str) -> None:
-    # hyprctl keyword is rejected by the Lua parser; hl.config via eval works.
-    code = 'hl.config({ decoration = { screen_shader = %s } })' % json.dumps(path or "")
-    try:
-        subprocess.run(
-            ["hyprctl", "eval", code],
-            capture_output=True, text=True, timeout=3,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        log(f"eval failed: {error}")
-
-
-def is_fullscreen_video(classes: list[str]) -> bool:
-    window = hyprctl_json("activewindow")
-    if not window:
+def fullscreen_video(window, configured=""):
+    if not isinstance(window, dict):
         return False
     try:
         if int(window.get("fullscreen", 0) or 0) < 2:
             return False
-    except (TypeError, ValueError):
+    except (ValueError, TypeError):
         return False
-    if classes == ["*"]:
+    classes = {item.strip().lower() for item in configured.split(",") if item.strip()}
+    classes = classes or DEFAULT_CLASSES
+    names = {str(window.get(key) or "").lower() for key in ("class", "initialClass")}
+    return classes == {"*"} or bool(names & classes)
+
+
+class Compositor:
+    """Queries and events are always bound to the same Hyprland instance."""
+    def __init__(self, signature):
+        if not signature or "/" in signature:
+            raise ValueError("HYPRLAND_INSTANCE_SIGNATURE is required")
+        self.signature = signature
+        self.socket_path = RUNTIME / "hypr" / signature / ".socket2.sock"
+
+    def command(self, *args):
+        try:
+            result = subprocess.run(["hyprctl", "-i", self.signature, *args],
+                                    capture_output=True, text=True, timeout=3)
+            return result.stdout.strip() if result.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def query(self, *args):
+        try:
+            return json.loads(self.command("-j", *args) or "null")
+        except ValueError:
+            return None
+
+    def shader(self):
+        value = self.query("getoption", "decoration:screen_shader")
+        if not isinstance(value, dict) or not isinstance(value.get("str"), str):
+            return None  # An unavailable compositor is not an empty shader.
+        return "" if value["str"] == "[[EMPTY]]" else value["str"]
+
+    def set_shader(self, path):
+        code = "hl.config({ decoration = { screen_shader = %s } })" % json.dumps(path)
+        result = self.command("eval", code)
+        return result == "ok" and self.shader() == path
+
+
+class Suspension:
+    """Receipt-first clearing survives a worker crash without owning foreign shaders."""
+    def __init__(self, compositor, shader, receipt):
+        self.compositor = compositor
+        self.shader = str(shader)
+        self.receipt = receipt
+        try:
+            self.suspended = json.loads(receipt.read_text()) == self.record()
+        except (OSError, ValueError):
+            self.suspended = False
+
+    def record(self):
+        return {"shader": self.shader, "instance": self.compositor.signature}
+
+    def remember(self):
+        self.receipt.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temporary = self.receipt.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.record()) + "\n")
+        temporary.chmod(0o600)
+        temporary.replace(self.receipt)
+        self.suspended = True
+
+    def forget(self):
+        self.receipt.unlink(missing_ok=True)
+        self.suspended = False
+
+    def reconcile(self, wanted, restore_allowed=True):
+        """False means an unavailable/failed API operation should be retried."""
+        current = self.compositor.shader()
+        if current is None:
+            return False
+        if current not in ("", self.shader):
+            # The user selected another shader: never replace or clear it.
+            self.forget()
+            return True
+        if wanted and current == self.shader:
+            self.remember()  # Must precede the external mutation and any signal.
+            return self.compositor.set_shader("")
+        if not wanted and self.suspended:
+            if current == "" and restore_allowed:
+                if not Path(self.shader).is_file() or not self.compositor.set_shader(self.shader):
+                    return False
+            self.forget()
         return True
-    names = {
-        str(window.get("class") or "").lower(),
-        str(window.get("initialClass") or "").lower(),
-    }
-    return bool(names & set(classes))
 
 
-def main() -> None:
-    suspended = False
-    saved_shader = ""
+def configuration_stamp():
+    result = []
+    for path in (CONF, STATE / "suite.json"):
+        try:
+            stat = path.stat()
+            result.append((stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            result.append(None)
+    return result
 
-    def restore() -> None:
-        nonlocal suspended, saved_shader
-        if not suspended:
-            return
-        target = saved_shader or (str(FRAG) if FRAG.exists() else "")
-        set_shader(target)
-        log(f"restored shader {target or '(none)'}")
-        suspended = False
-        saved_shader = ""
 
-    def check() -> None:
-        nonlocal suspended, saved_shader
-        raw = read_conf()
-        if not conf_bool(raw, "CRT_AUTO_VIDEO", False):
-            restore()
-            return
-        if not conf_bool(raw, "CRT_GLOBAL", True):
-            # Global CRT is off; there is nothing to suspend. Drop any saved
-            # value so a later enable starts clean.
-            suspended = False
-            saved_shader = ""
-            return
-        configured = conf_value(raw, "CRT_AUTO_VIDEO_CLASSES", "")
-        classes = [item.strip().lower() for item in configured.split(",") if item.strip()]
-        classes = classes or [item.lower() for item in DEFAULT_CLASSES]
-        wanted = is_fullscreen_video(classes)
-        if wanted and not suspended:
-            shader = current_shader()
-            if shader:
-                saved_shader = shader
-                set_shader("")
-                suspended = True
-                log("suspended shader for fullscreen video")
-        elif not wanted and suspended:
-            restore()
+def runtime_suspension(signature=None):
+    compositor = Compositor(signature or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""))
+    key = hashlib.sha256(compositor.signature.encode()).hexdigest()[:16]
+    return compositor, Suspension(compositor, FRAG, RUNTIME / "cogitator-v2" / f"crt-auto-{key}.json")
 
-    def stop(*_args) -> None:
-        restore()
-        raise SystemExit(0)
+
+def restore_pending(signature=None, exclude=None):
+    restored = True
+    for path in (RUNTIME / "cogitator-v2").glob("crt-auto-*.json"):
+        try:
+            record = json.loads(path.read_text())
+            instance = record["instance"]
+            if (signature and instance != signature) or instance == exclude:
+                continue
+            _, suspension = runtime_suspension(instance)
+            if suspension.receipt != path or not suspension.suspended:
+                raise ValueError("unrecognized runtime receipt")
+            for attempt in range(3):
+                if suspension.reconcile(False, engaged() and boolean(read_settings(), "CRT_GLOBAL", True)):
+                    break
+                if attempt < 2:
+                    time.sleep(0.2)
+            else:
+                restored = False
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"crt-auto: recovery receipt retained: {error}", flush=True)
+            restored = False
+    return restored
+
+
+def main():
+    compositor, suspension = runtime_suspension()
+    stopping = False
+
+    def stop(*_args):
+        nonlocal stopping
+        stopping = True  # Never perform subprocess work inside a signal handler.
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    check()
-    while True:
-        path = find_socket()
-        if not path:
-            time.sleep(2)
-            continue
-        try:
-            connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            connection.connect(path)
-            connection.setblocking(False)
-        except OSError as error:
-            log(f"connect failed: {error}")
-            time.sleep(2)
-            continue
-        log(f"watching {path}")
-        buffer = b""
-        pending = False
-        deadline = 0.0
-        try:
-            while True:
-                ready, _, _ = select.select([connection], [], [], 0.25)
-                if ready:
-                    data = connection.recv(65536)
-                    if not data:
-                        raise ConnectionError("event socket closed")
-                    buffer += data
-                    while b"\n" in buffer:
-                        line, buffer = buffer.split(b"\n", 1)
-                        event = line.split(b">>", 1)[0].decode("utf-8", "replace")
-                        if event in RELEVANT_EVENTS:
-                            pending = True
-                            deadline = time.monotonic() + 0.15
-                if pending and time.monotonic() >= deadline:
-                    pending = False
-                    check()
-        except (OSError, ConnectionError) as error:
-            log(f"event loop: {error}")
-        finally:
+    def check():
+        others_restored = restore_pending(exclude=compositor.signature)
+        values = read_settings()
+        restore_allowed = engaged() and boolean(values, "CRT_GLOBAL", True)
+        wanted = False
+        if restore_allowed and boolean(values, "CRT_AUTO_VIDEO"):
+            window = compositor.query("activewindow")
+            if window is None:
+                return False
+            wanted = fullscreen_video(window, values.get("CRT_AUTO_VIDEO_CLASSES", ""))
+        return suspension.reconcile(wanted, restore_allowed) and others_restored
+
+    try:
+        while not stopping:
             try:
-                connection.close()
-            except OSError:
-                pass
-        # Re-check after reconnecting: a fullscreen video may still be up.
-        time.sleep(1)
-        check()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.settimeout(1)
+                    connection.connect(str(compositor.socket_path))
+                    # Connect before querying so an intervening event is not lost.
+                    stamp = configuration_stamp()
+                    retry = not check()
+                    if not retry and not suspension.suspended and not watching_allowed():
+                        stopping = True
+                    buffer = b""
+                    while not stopping:
+                        ready, _, _ = select.select([connection], [], [], 1)
+                        changed = False
+                        if ready:
+                            data = connection.recv(65536)
+                            if not data:
+                                break
+                            buffer += data
+                            while b"\n" in buffer:
+                                line, buffer = buffer.split(b"\n", 1)
+                                event = line.split(b">>", 1)[0].decode("utf-8", "replace")
+                                changed = changed or event in RELEVANT_EVENTS
+                        next_stamp = configuration_stamp()
+                        if changed or retry or next_stamp != stamp:
+                            stamp = next_stamp
+                            retry = not check()
+                            if not retry and not suspension.suspended and not watching_allowed():
+                                stopping = True
+            except (OSError, ValueError) as error:
+                print(f"crt-auto: event socket unavailable: {error}", flush=True)
+            if not stopping:
+                time.sleep(1)
+    finally:
+        restored = restore_pending(compositor.signature)
+        if not restored:
+            print("crt-auto: restore pending; runtime receipt retained for retry", flush=True)
+    return 0 if restored else 1
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 2 and sys.argv[1] == "--restore":
+        raise SystemExit(0 if restore_pending() else 1)
+    raise SystemExit(main())
