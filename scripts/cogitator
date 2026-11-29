@@ -186,6 +186,7 @@ config = {
     "workspaceRites": boolean(raw.get("WORKSPACE_RITES", "true"), True),
     "crtEnabled": boolean(raw.get("CRT_ENABLED", "true"), True),
     "crtGlobal": boolean(raw.get("CRT_GLOBAL", "true"), True),
+    "crtAutoVideo": boolean(raw.get("CRT_AUTO_VIDEO", "false"), False),
     "windowChamfer": boolean(raw.get("WINDOW_CHAMFER", "true"), True),
     "windowCorner": int(number(raw.get("WINDOW_CORNER", "14"), 14, 0, 40)),
     "crtIntensity": number(raw.get("CRT_INTENSITY", "0.25"), 0.25, 0.0, 1.0),
@@ -235,6 +236,30 @@ set_conf() {
     END { if (!replaced) print key "=\"" value "\"" }
   ' "$CONF_FILE" > "$CONF_FILE.tmp"
   mv "$CONF_FILE.tmp" "$CONF_FILE"
+}
+
+crt_auto_enabled() {
+  case "$(conf_value CRT_AUTO_VIDEO false | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Install/refresh the fullscreen-video watcher unit. Only runs while the suite
+# is engaged and CRT_AUTO_VIDEO is on; the watcher itself also respects
+# CRT_GLOBAL=false so a manual CRT shutdown is never overridden.
+ensure_crt_auto_service() {
+  if ! crt_auto_enabled; then
+    remove_crt_auto_service
+    return 0
+  fi
+  [[ -f $STATE_DIR/suite.json ]] &&
+    [[ $(jq -r '.phase' "$STATE_DIR/suite.json") == active ]] || return 0
+  python3 "$SOURCE_DIR/scripts/crt-auto-service.py" install
+}
+
+remove_crt_auto_service() {
+  python3 "$SOURCE_DIR/scripts/crt-auto-service.py" remove
 }
 
 render_crt_frag() {
@@ -379,6 +404,21 @@ prepare_config() {
 install_keybinding() {
   [[ -f $BINDINGS_FILE ]] || fail "no Hyprland bindings file at $BINDINGS_FILE"
   if grep -qF -- "$BIND_BEGIN" "$BINDINGS_FILE"; then
+    # Upgrade the owned block without replacing surrounding user bindings.
+    if ! grep -qF 'Cogitator applications' "$BINDINGS_FILE"; then
+      cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
+      python3 - "$BINDINGS_FILE" "$BIND_END" "$CONFIG_DIR/cogitator-menu apps" <<'PY'
+import json
+from pathlib import Path
+import sys
+path, end, command = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+raw = path.read_text()
+if raw.count(end) != 1:
+    raise SystemExit("Ambiguous managed keybinding block; preserved")
+binding = 'o.rebind("SUPER + ALT + SPACE", "Cogitator applications", ' + json.dumps(command) + ')\n'
+path.write_text(raw.replace(end, binding + end, 1))
+PY
+    fi
     printf 'Cogitator SUPER+SPACE route already installed.\n'
     return
   fi
@@ -391,6 +431,7 @@ $BIND_BEGIN
 -- delete this block (or run \`cogitator uninstall\`) to restore stock keys.
 hl.unbind("SUPER + SPACE")
 o.bind("SUPER + SPACE", "Cogitator menu", "$CONFIG_DIR/cogitator-menu")
+o.rebind("SUPER + ALT + SPACE", "Cogitator applications", "$CONFIG_DIR/cogitator-menu apps")
 $BIND_END
 EOF
   printf 'SUPER+SPACE now routes via cogitator-menu (backup of bindings saved).\n'
@@ -572,11 +613,13 @@ _unit_enable() {
   # These newly selected services mount from the config watcher. Do not issue
   # quit while their asynchronous QML/IPC objects are still being incubated.
   # Source-development reloads are handled separately by `cogitator apply`.
+  ensure_crt_auto_service
 }
 
 # Runs INSIDE the detached unit: disable plugin, restore theme, clear snapshot.
 _unit_disable() {
   set -euo pipefail
+  remove_crt_auto_service
   python3 "$SOURCE_DIR/scripts/palette-background.py" remember
   local plugin_dst="$1" theme_dst="$2" previous="$3" previous_bg="$4" snapshot="$5" herald_clone="${6:-}" herald_backup="${7:-}" menu_clone="${8:-}" menu_backup="${9:-}"
   local suite_restore=false
@@ -685,6 +728,7 @@ repair_menus_to_stock() {
 
 cmd_disable() {
   local previous previous_bg
+  remove_crt_auto_service
   if [[ ! -f $SNAPSHOT ]]; then
     if [[ -f $STATE_DIR/suite.json ]]; then
       python3 "$SOURCE_DIR/scripts/cogitator-suite.py" disable
@@ -751,8 +795,10 @@ cmd_apply() {
     printf 'Settings saved for the next engagement.\n'
     return
   fi
+  remove_crt_auto_service
   ensure_crt_snippet
   ensure_window_chamfer
+  ensure_crt_auto_service
   python3 "$SOURCE_DIR/scripts/cogitator-suite.py" refresh
   python3 "$SOURCE_DIR/scripts/control-backend.py" install
   omarchy restart shell
@@ -767,16 +813,19 @@ cmd_settings_apply() {
     printf 'Settings saved for the next engagement.\n'
     return
   fi
-  local key crt=false corners=false
-  if (( $# == 0 )); then crt=true; corners=true; fi
+  local key crt=false corners=false auto=false
+  if (( $# == 0 )); then crt=true; corners=true; auto=true; fi
   for key in "$@"; do
     case "$key" in
-      CRT_GLOBAL|CRT_INTENSITY) crt=true ;;
+      CRT_GLOBAL|CRT_INTENSITY) crt=true; auto=true ;;
+      CRT_AUTO_VIDEO|CRT_AUTO_VIDEO_CLASSES) auto=true ;;
       WINDOW_CHAMFER|WINDOW_CORNER) corners=true ;;
     esac
   done
+  if $auto || $corners; then remove_crt_auto_service; fi
   if $crt; then render_crt_frag; ensure_crt_snippet; fi
   if $corners; then ensure_window_chamfer; fi
+  if $auto || $corners; then ensure_crt_auto_service; fi
   printf 'Settings applied live; shell kept running.\n'
 }
 
@@ -828,6 +877,7 @@ cmd_uninstall() {
   if [[ -L $HOME/.local/bin/cogitator && $(readlink "$HOME/.local/bin/cogitator") == "$SOURCE_DIR/scripts/cogitator" ]]; then
     rm -f "$HOME/.local/bin/cogitator"
   fi
+  remove_crt_auto_service
   remove_crt_snippet || true
   remove_window_chamfer || true
   remove_keybinding

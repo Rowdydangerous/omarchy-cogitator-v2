@@ -90,6 +90,8 @@ Older development captures remain in [the screenshot archive](docs/screenshots/)
   * `~/.config/omarchy/plugins/cogitator-rite/` and `cogitator.*/`
   * `~/.config/cogitator-v2/`
   * `~/.local/state/cogitator-v2/`
+  * `~/.config/systemd/user/cogitator-crt-auto.service` when fullscreen CRT suspension is enabled
+  * `$XDG_RUNTIME_DIR/cogitator-v2/` for per-session shader recovery receipts
 * Never edit `/usr/share/omarchy/`, never edit stock themes, never overwrite `shell.json` without timestamped backup.
 * `cogitator enable` snapshots, `cogitator disable` restores, `cogitator uninstall` removes only what it installed.
 * TTY recovery: `cogitator disable`, then inspect `cogitator status` and transition logs.
@@ -233,6 +235,28 @@ Managed as a marker-guarded `hl.config` block in
 `~/.config/hypr/looknfeel.lua` (backed up before first edit, removed on
 disable/uninstall). A foreign `screen_shader` is never clobbered — the
 installer stands down with a message instead.
+
+In **Control Sanctum → Appearance**, enable **CRT off during fullscreen video**
+(`CRT_AUTO_VIDEO`, off by default) to temporarily clear Cogitator's shader while
+a recognized player or browser is fullscreen on the focused monitor. This uses
+window class/fullscreen state, not playback detection: a fullscreen browser page
+also qualifies. Local console/launcher effects are unchanged.
+
+The optional class list (`CRT_AUTO_VIDEO_CLASSES`) accepts comma-separated
+Hyprland window classes; empty uses the built-in player/browser list, and `*`
+matches any fullscreen window. Changes apply live. Leaving fullscreen or turning
+the option off restores the shader without changing `CRT_GLOBAL` or rewriting
+compositor configuration. Foreign shaders and shaders selected externally are
+left alone. Disabling global CRT or disengaging never re-enables it.
+
+The watcher runs as a user service only while engaged and opted in. Its script
+and unit have ownership receipts: edited or pre-existing same-name files are
+preserved and reported, not overwritten. Stop it before removing the managed CRT
+configuration. A per-instance runtime receipt allows restoration after a worker
+restart; SIGTERM restores normally, while SIGKILL cannot run cleanup immediately.
+If the compositor is temporarily unavailable during removal, managed files and
+a recovery worker are retained until restoration succeeds. Foreign/edited watcher
+files are left for manual recovery without blocking suite disengagement.
 
 ## Performance
 

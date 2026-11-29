@@ -109,6 +109,17 @@ visibility commands work even when their IPC nudge reaches the fallback.
 The watcher sleeps between filesystem events; it does not periodically poll.
 The packaged shell is not modified.
 
+The bar baseline includes `centerBegin`, `centerEnd`, and tray-drawer sections
+from Omarchy 4.5.0-3. Existing entries in every section switch in place, retaining
+settings and order. The refresh does not add Bluetooth, microphone, monitor,
+weather, or other optional widgets that the operator omitted or disabled.
+
+Fullscreen CRT suspension is an independent, default-off Appearance option.
+Its receipted user service starts only after the suite becomes active and stops
+before disabling or reloading managed compositor configuration. Settings changes
+do not redeploy the suite or restart Quickshell. See the README's Global CRT
+section for detection limits, ownership rules, and crash recovery.
+
 ## Verification
 
 `tests/suite.py` uses isolated config/plugin trees and command fixtures. It
