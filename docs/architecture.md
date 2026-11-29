@@ -40,6 +40,9 @@ restoration path remains only for engagements created before this migration.
 following Omarchy's clone-path convention. It refuses to overwrite `plugins/`.
 `docs/stock-baseline.json` records source manifests, release, status, and file
 hashes before identity changes. Stock attribution remains in each manifest.
+The top-level version records the initial import; individual entries record a
+newer `omarchyVersion` when refreshed separately. The bar now tracks the installed
+4.5.0-3 snapshot, without implicitly refreshing other plugin baselines.
 
 QML continues to use the host's `qs.Ui`, `qs.Commons`, and service APIs. Importing
 plugins does not fork the Quickshell host. Future shared Cogitator components
