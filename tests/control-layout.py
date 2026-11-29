@@ -115,7 +115,7 @@ ShellRoot {
     Timer {
       id: setup; interval: 30; running: true
       onTriggered: {
-        if (controller.fields.length !== 22 || controller.busy) { setup.start(); return; }
+        if (controller.fields.length !== EXPECTED_FIELDS || controller.busy) { setup.start(); return; }
         var test = host.cases[host.index];
         host.legacy = test.legacy;
         facade.position = test.position;
@@ -168,6 +168,16 @@ ShellRoot {
       onTriggered: {
         if (controller.busy) { edit.start(); return; }
         controller.setValue("TEXT_STREAMING", !controller.saved.TEXT_STREAMING);
+        if (host.cases[host.index].page === "Appearance") {
+          var all = host.items();
+          var toggle = all.filter(function(item) { return item.objectName === "setting-CRT_AUTO_VIDEO" && item.visible; })[0];
+          var classes = all.filter(function(item) { return item.objectName === "setting-CRT_AUTO_VIDEO_CLASSES" && item.visible; })[0];
+          if (!toggle || !classes || !toggle.visible || !classes.visible) {
+            console.error("Fullscreen CRT controls unavailable"); Qt.exit(1); return;
+          }
+          toggle.checked = true; toggle.toggled();
+          classes.text = "mpv, firefox"; classes.textEdited();
+        }
         save.start();
       }
     }
@@ -194,7 +204,7 @@ ShellRoot {
 }
 '''
             file = work / "shell.qml"
-            file.write_text(qml)
+            file.write_text(qml.replace("EXPECTED_FIELDS", str(len(API["SCHEMA"]))))
             for height in (500, 1000):
                 with self.subTest(height=height), WAYLAND(height=height) as env:
                     try:
@@ -246,6 +256,13 @@ ShellRoot {
             self.assertEqual(sum(action[0] == "save" for action in actions), len(cases) * 2)
             self.assertEqual(sum(action[0] == "engage" for action in actions), 10)
             self.assertEqual(sum(action[0] == "disengage" for action in actions), 10)
+            appearance_saves = [json.loads(action[1]) for action in actions
+                                if action[0] == "save" and
+                                "CRT_AUTO_VIDEO" in json.loads(action[1])["changed"]]
+            self.assertEqual(len(appearance_saves), 20)
+            for payload in appearance_saves:
+                self.assertTrue(payload["values"]["CRT_AUTO_VIDEO"])
+                self.assertEqual(payload["values"]["CRT_AUTO_VIDEO_CLASSES"], "mpv, firefox")
 
 
 if __name__ == "__main__":

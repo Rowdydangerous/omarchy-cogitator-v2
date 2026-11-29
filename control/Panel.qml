@@ -264,6 +264,7 @@ Ui.Panel {
         spacing: 5
         Text { text: row.field.label; color: Commons.Color.foreground; font.family: Style.font.family; font.pixelSize: 13 }
         Controls.CheckBox {
+            objectName: "setting-" + row.field.key
             visible: row.field.type === "boolean"
             text: checked ? "Enabled" : "Disabled"
             checked: root.draft[row.field.key] === true
@@ -316,6 +317,15 @@ Ui.Panel {
                 onReleased: function(value) { root.setValue(row.field.key, Number(value.toFixed(2))) }
             }
             Text { text: Number(root.draft[row.field.key] || 0).toFixed(row.field.step === 1 ? 0 : 2); color: Commons.Color.accent; font.family: Style.font.family; font.pixelSize: 13 }
+        }
+        Controls.TextField {
+            objectName: "setting-" + row.field.key
+            visible: row.field.type === "text"
+            width: parent.width
+            placeholderText: row.field.placeholder || ""
+            text: String(root.draft[row.field.key] || "")
+            enabled: !root.busy
+            onTextEdited: root.setValue(row.field.key, text)
         }
         Row {
             visible: row.field.type === "color"

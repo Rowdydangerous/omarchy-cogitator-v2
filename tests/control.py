@@ -47,6 +47,19 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 API["validate"](payload)
 
+    def test_fullscreen_crt_is_optional_and_in_appearance(self):
+        field = next(field for field in API["SCHEMA"] if field["key"] == "CRT_AUTO_VIDEO")
+        self.assertEqual((field["group"], field["type"], field["default"]),
+                         ("Appearance", "boolean", False))
+        self.assertFalse(API["settings"]("")["CRT_AUTO_VIDEO"])
+        values = {"CRT_AUTO_VIDEO": True, "CRT_AUTO_VIDEO_CLASSES": "mpv, firefox"}
+        updated = API["write_settings"]("# Preserve notes\n", API["validate"](values))
+        self.assertTrue(API["settings"](updated)["CRT_AUTO_VIDEO"])
+        self.assertEqual(API["settings"](updated)["CRT_AUTO_VIDEO_CLASSES"], "mpv, firefox")
+        for value in (False, ["mpv"], "x" * 501):
+            with self.assertRaises(ValueError):
+                API["validate"]({"CRT_AUTO_VIDEO_CLASSES": value})
+
     def test_write_preserves_unknown_settings_and_comment_lines(self):
         raw = '# Operator notes\nOTHER="keep me"\nCRT_GLOBAL=true\nCRT_GLOBAL=true\n'
         updated = API["write_settings"](raw, API["validate"]({"CRT_GLOBAL": False}))
