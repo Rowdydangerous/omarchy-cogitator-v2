@@ -229,6 +229,7 @@ ShellRoot {
   property string netText: "FIXTURE NETWORK"
   property string held: ""
   QtObject { id: actionProc; property var command: []; property bool running: false }
+  QtObject { id: filesProc; property var command: []; property bool running: false }
   QtObject {
     id: powerFixture
     property bool onBattery: true
@@ -296,7 +297,12 @@ ShellRoot {
       verify(Auspex.actionCommand("processes").join(" ") ===
         "bash -c exec omarchy-launch-or-focus-tui btop >/dev/null 2>&1", "process action");
       verify(Auspex.actionCommand("files").join(" ") ===
-        "bash -c setsid -f xdg-open \\"$HOME\\" </dev/null >/dev/null 2>&1", "files action uses the default file manager");
+        "bash -c exec setsid -f --wait xdg-open \\"$HOME\\" </dev/null >/dev/null 2>&1", "files action uses the default file manager");
+      root.inspect("files");
+      verify(filesProc.running, "file opener tracked independently");
+      actionProc.running = false;
+      root.inspect("audio");
+      verify(actionProc.command.join(" ") === "omarchy-shell shell summon omarchy.audio {}", "files do not block other inspections");
       verify(Auspex.actionCommand("arbitrary-command").length === 0, "actions are allowlisted");
       typingCheck.start();
     } catch (e) { done(String(e)); }

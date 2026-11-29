@@ -114,6 +114,67 @@ class RoutingTests(unittest.TestCase):
         _, mapping, _ = module.plan_config(config, catalog, BASELINES)
         self.assertEqual(mapping, {"omarchy.bar": "cogitator.bar"})
 
+    def test_optional_widgets_are_not_added_by_bar_refresh(self):
+        extras = ("bluetooth", "microphone", "monitor", "weather")
+        baselines = BASELINES + [
+            {"sourceId": "omarchy." + slug, "replacementId": "cogitator." + slug,
+             "path": "plugins/" + slug}
+            for slug in extras
+        ]
+        catalog = CATALOG + [metadata("omarchy." + slug, ["bar-widget"]) for slug in extras]
+        config = copy.deepcopy(CONFIG)
+        after, mapping, _ = module.plan_config(config, catalog, baselines)
+        expected_right = [module.remap_entry(e, mapping)["id"]
+                          for e in CONFIG["bar"]["layout"]["right"]]
+        self.assertEqual(
+            [e["id"] for e in after["bar"]["layout"]["right"]], expected_right)
+        self.assertNotIn("centerEnd", after["bar"]["layout"])
+        self.assertEqual(set(mapping), {"omarchy.bar", "omarchy.clock", "omarchy.indicators",
+                                        "omarchy.spacer", "omarchy.idle", "rowdy.idle"})
+        self.assertEqual(config, CONFIG)
+        self.assertEqual(module.rollback_config(config, after, after), config)
+
+    def test_disabled_optional_widgets_remain_disabled(self):
+        extras = ("bluetooth", "microphone", "monitor", "weather")
+        baselines = BASELINES + [
+            {"sourceId": "omarchy." + slug, "replacementId": "cogitator." + slug,
+             "path": "plugins/" + slug}
+            for slug in extras
+        ]
+        catalog = CATALOG + [metadata("omarchy." + slug, ["bar-widget"]) for slug in extras]
+        config = copy.deepcopy(CONFIG)
+        config["disabledPlugins"] += ["omarchy." + slug for slug in extras]
+        after, _, _ = module.plan_config(config, catalog, baselines)
+        self.assertNotIn("centerEnd", after["bar"]["layout"])
+        for slug in extras:
+            self.assertIn("omarchy." + slug, after["disabledPlugins"])
+
+    def test_current_bar_sections_keep_widget_choices_and_restore(self):
+        extras = ("bluetooth", "microphone", "monitor", "weather")
+        baselines = BASELINES + [
+            {"sourceId": "omarchy." + slug, "replacementId": "cogitator." + slug,
+             "path": "plugins/" + slug} for slug in extras]
+        catalog = CATALOG + [
+            metadata("omarchy." + slug, ["bar-widget"], slug != "weather")
+            for slug in extras]
+        config = copy.deepcopy(CONFIG)
+        config["bar"]["layout"]["centerBegin"] = [{"id": "omarchy.bluetooth", "custom": 1}]
+        config["bar"]["layout"]["centerEnd"] = [{"id": "omarchy.microphone", "custom": 2}]
+        config["bar"]["layout"]["tray"] = [{"id": "omarchy.monitor"}, {"id": "omarchy.weather"}]
+        config["disabledPlugins"].append("omarchy.weather")
+        after, _, _ = module.plan_config(config, catalog, baselines)
+        for section in ("centerBegin", "centerEnd", "tray"):
+            self.assertEqual(len(after["bar"]["layout"][section]), len(config["bar"]["layout"][section]))
+        self.assertEqual(after["bar"]["layout"]["centerEnd"],
+                         [{"id": "cogitator.microphone", "custom": 2}])
+        self.assertEqual(after["bar"]["layout"]["tray"][-1], {"id": "omarchy.weather"})
+        self.assertEqual(module.rollback_config(config, after, after), config)
+        current = copy.deepcopy(after)
+        current["bar"]["layout"]["centerEnd"][0]["custom"] = 3
+        restored = module.rollback_config(config, after, current)
+        self.assertEqual(restored["bar"]["layout"]["centerEnd"],
+                         [{"id": "omarchy.microphone", "custom": 3}])
+
 
 class LifecycleTests(unittest.TestCase):
     def setUp(self):

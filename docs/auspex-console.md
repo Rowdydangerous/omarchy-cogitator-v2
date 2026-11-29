@@ -25,6 +25,12 @@ summoning respects the user's enabled widgets; the console does not enable a
 disabled widget or change a hardware setting itself. An unavailable control or
 failed command is recorded as an inspection warning.
 
+Files opens the home directory through `xdg-open`, respecting the configured
+default file manager. Its opener is tracked separately so slow or long-lived
+file managers do not block other console actions, while an opener failure still
+produces an inspection warning. Detached launcher output is redirected so it
+does not depend on Quickshell's short-lived capture pipes.
+
 Short screens can scroll the console; the observation log has its own scrollable
 history. The footer sits at the bottom on taller screens rather than leaving a
 large unstructured blank area.

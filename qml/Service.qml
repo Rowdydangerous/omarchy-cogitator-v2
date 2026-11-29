@@ -385,9 +385,10 @@ Item {
 
     function inspect(action) {
         var command = Auspex.actionCommand(action)
-        if (!command.length || actionProc.running) return
-        actionProc.command = command
-        actionProc.running = true
+        var targetProc = action === "files" ? filesProc : actionProc
+        if (!command.length || targetProc.running) return
+        targetProc.command = command
+        targetProc.running = true
     }
 
     function inspectionHint(action) { return Auspex.actionHint(action) }
@@ -562,6 +563,11 @@ Item {
         stdout: StdioCollector {
             onStreamFinished: if (text.trim() === "unknown") root.reportEvent("inspection.unavailable")
         }
+    }
+
+    Process {
+        id: filesProc
+        onExited: function(exitCode) { if (exitCode !== 0) root.reportEvent("inspection.failed") }
     }
 
     Timer {

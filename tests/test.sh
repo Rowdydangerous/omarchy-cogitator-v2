@@ -16,13 +16,16 @@ check "shared frame packaging and QML" python3 "$ROOT/tests/frames.py"
 check "Mechanicus copy and protocol preservation" python3 "$ROOT/tests/voice.py"
 check "persistent control and settings" python3 "$ROOT/tests/control.py"
 check "popup geometry for native and legacy bars" python3 "$ROOT/tests/popup-geometry.py"
+check "controller windows and actions with native bar facade" python3 "$ROOT/tests/control-layout.py"
 check "live settings avoid shell restarts" python3 "$ROOT/tests/transitions.py"
 check "industrial icon states and packaging" python3 "$ROOT/tests/icons.py"
+check "power percentage preserves native icon size" python3 "$ROOT/tests/power-icon.py"
 check "bash rite syntax" bash -n "$ROOT/extras/bash/cogitator.bash"
 check "bash integration" "$ROOT/tests/bash-integration.sh"
 check "menu router" "$ROOT/tests/router.sh"
 check "native menu application library fallback" python3 "$ROOT/tests/menu.py"
 check "network address layout" python3 "$ROOT/tests/network-layout.py"
+check "power stats label and value layout" python3 "$ROOT/tests/power-layout.py"
 check "agent chart label layout" python3 "$ROOT/tests/agents-layout.py"
 check "interactive Auspex telemetry and stream" python3 "$ROOT/tests/auspex.py"
 check "safe GitHub source updates" python3 "$ROOT/tests/update.py"
@@ -37,6 +40,9 @@ check "chamfer frames" bash -c 'grep -q "card.width - root.chamfer\|card.width -
 check "unified 560 width" bash -c 'grep -q "Math.min(560" "$1/qml/menu/Menu.qml" "$1/qml/launcher/Launcher.qml"' _ "$ROOT"
 check "clone lifecycle wiring" bash -c 'grep -q "ensure_menu_overlay" "$1/scripts/cogitator" && grep -q "restore_menu_overlay" "$1/scripts/cogitator" && grep -q "menuClone" "$1/scripts/cogitator"' _ "$ROOT"
 check "global CRT lifecycle" "$ROOT/tests/crt.sh"
+check "CRT fullscreen suspension and service ownership" python3 "$ROOT/tests/crt-auto.py"
+check "Auspex launch survival and error reporting" python3 "$ROOT/tests/auspex-launch.py"
+check "refreshed bar baseline and sections" python3 "$ROOT/tests/bar.py"
 check "window chamfer" "$ROOT/tests/window-chamfer.sh"
 check "configure no-change" bash -c 'EDITOR=true "$1/scripts/cogitator" configure | grep -q "No changes"' _ "$ROOT"
 check "palette JSON" python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert all(k in p for k in ["background","surface","inactive","dim","normal","active","highlight","warning","critical"])' "$ROOT/palettes/green.json"
@@ -50,6 +56,7 @@ check "manifest JSON" python3 -c 'import json,sys; m=json.load(open(sys.argv[1])
 check "manifest contract" omarchy plugin validate "$ROOT"
 check "native plugin layout" bash -c 'test -f "$1/manifest.json" && test -f "$1/qml/Service.qml"' _ "$ROOT"
 check "native theme layout" bash -c 'test -f "$1/colors.toml" && test -f "$1/shell.toml" && test -s "$1/backgrounds/cogitator-green-grid.png" && test -s "$1/icons.theme"' _ "$ROOT"
+check "opaque palette wallpapers" python3 "$ROOT/tests/opaque_wallpapers.py"
 check "QML syntax" qmllint -I /usr/share/omarchy/shell "$ROOT/qml/Service.qml" "$ROOT/qml/prop/Prop.qml" "$ROOT/qml/burn/Burn.qml" "$ROOT/qml/fx/Crt.qml"
 check "status read-only" bash -c '"$1/scripts/cogitator" status | grep -q THEME' _ "$ROOT"
 check "config example parses" python3 -c '
@@ -61,7 +68,7 @@ for line in open(sys.argv[1]):
         continue
     k, _, v = line.partition("=")
     raw[k.strip()] = v.strip().strip("\"")
-for key in ["PALETTE","CRT_ENABLED","CRT_GLOBAL","CRT_INTENSITY","WINDOW_CHAMFER","WINDOW_CORNER","FLICKER","NOISE","PERSISTENCE","GHOSTING","SCREEN_BURN","BRIGHTNESS_FALLOFF","BACKGROUND_BURN","BACKGROUND_BURN_OPACITY","TEXT_STREAMING","WORKSPACE_RITES","COGITATOR_PROP","ANIMATION_LEVEL"]:
+for key in ["PALETTE","CRT_ENABLED","CRT_GLOBAL","CRT_INTENSITY","CRT_AUTO_VIDEO","CRT_AUTO_VIDEO_CLASSES","WINDOW_CHAMFER","WINDOW_CORNER","FLICKER","NOISE","PERSISTENCE","GHOSTING","SCREEN_BURN","BRIGHTNESS_FALLOFF","BACKGROUND_BURN","BACKGROUND_BURN_OPACITY","TEXT_STREAMING","WORKSPACE_RITES","COGITATOR_PROP","ANIMATION_LEVEL"]:
     assert key in raw, key
 ' "$ROOT/config/cogitator.conf.example"
 check "no system writes" bash -c '! grep -R "/usr/share/omarchy" "$1/scripts" "$1/qml" "$1/palettes" --include="*.py" --include="*.qml" --include="*.js" --include="cogitator*" --exclude="*.pyc" | grep -v "Never edit" | grep -v "OMARCHY_PATH:-" | grep -v "OMARCHY_PATH=os.environ.get" | grep -v "self.defaults = Path(defaults" | grep -v "source = Path"' _ "$ROOT"
