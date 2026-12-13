@@ -308,13 +308,20 @@ EOF
   hyprctl reload >/dev/null
 }
 
+remove_effect() {
+  local begin="$1" pending="$STATE_DIR/compositor-reload-pending" result=unchanged
+  if [[ -f $HYPR_LUA ]]; then
+    result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$begin" remove) || return 1
+  fi
+  [[ $result == changed || -e $pending ]] || return 0
+  mkdir -p "$STATE_DIR" || return 1
+  touch "$pending" || return 1
+  hyprctl reload >/dev/null || return 1
+  rm -f "$pending"
+}
+
 remove_crt_snippet() {
-  [[ -f $HYPR_LUA ]] || return 0
-  local result
-  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CRT_BEGIN" remove) || return 1
-  [[ $result == changed ]] || return 0
-  hyprctl reload >/dev/null
-  printf 'Global CRT treatment removed; stock compositor config restored.\n'
+  remove_effect "$CRT_BEGIN"
 }
 
 # Idempotent: triangular window chamfers (rounding + power 1.0) while
@@ -347,12 +354,7 @@ EOF
 }
 
 remove_window_chamfer() {
-  [[ -f $HYPR_LUA ]] || return 0
-  local result
-  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CHAMFER_BEGIN" remove) || return 1
-  [[ $result == changed ]] || return 0
-  hyprctl reload >/dev/null
-  printf 'Window chamfer removed; stock corners restored.\n'
+  remove_effect "$CHAMFER_BEGIN"
 }
 
 prepare_config() {
@@ -712,7 +714,7 @@ cmd_palette() {
   fi
   python3 "$SOURCE_DIR/scripts/palette-background.py" remember
   python3 "$SOURCE_DIR/scripts/theme-install.py" install "$name" "$VERSION" "$hex"
-  set_conf PALETTE "$name"
+  if [[ $(conf_value PALETTE green) != "$name" ]]; then set_conf PALETTE "$name"; fi
   prepare_config
   queue_transition bash -c '
     set -euo pipefail

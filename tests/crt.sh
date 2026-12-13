@@ -41,7 +41,14 @@ ensure_crt_snippet
 grep -c "cogitator-v2-crt-begin" "$LUA" | grep -q "^1$" || exit 1
 
 # Removal restores the fixture byte-for-byte.
+# A failed reload must be retried even after the block is gone from disk.
+hyprctl() { return 1; }
+if remove_crt_snippet; then exit 1; fi
+cmp "$fake/fixture" "$LUA"
+unset -f hyprctl
+: > "$FAKE_CALLS"
 remove_crt_snippet
+grep -qx "hyprctl:reload" "$FAKE_CALLS"
 cmp "$fake/fixture" "$LUA"
 grep -q "cogitator-v2" "$LUA" && exit 1
 grep -q "fixture" "$LUA" || exit 1

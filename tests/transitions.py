@@ -79,6 +79,33 @@ cmd_palette amber
             self.assertNotEqual(grid.read_bytes(), before)
             self.assertEqual(list(theme.parent.iterdir()), [theme])
 
+    def test_custom_color_refresh_updates_only_the_generated_grid(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            config = home / ".config/cogitator-v2/cogitator.conf"
+            config.parent.mkdir(parents=True)
+            current = home / ".local/state/omarchy/current"
+            current.mkdir(parents=True)
+            cmd = '''
+mkdir -p "$STATE_DIR"
+echo '{}' > "$SNAPSHOT"
+prepare_config() { :; }
+cmd_palette custom
+'''
+            palette = 'PALETTE="custom"  # operator comment\n'
+            config.write_text(palette + 'CUSTOM_PHOSPHOR="#00ff00"\n')
+            result = self.wrapper(home, cmd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            grid = home / ".config/omarchy/themes/cogitator-custom/backgrounds/cogitator-custom-grid.png"
+            (current / "theme.name").write_text("cogitator-custom")
+            (current / "background").symlink_to(grid)
+            config.write_text(palette + 'CUSTOM_PHOSPHOR="#ff00ff"\n')
+            (home / "native").unlink()
+            result = self.wrapper(home, cmd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("palette-backgrounds", (home / "native").read_text())
+            self.assertTrue(config.read_text().startswith(palette))
+
     def test_failed_cleanup_keeps_restore_snapshot_for_retry(self):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
