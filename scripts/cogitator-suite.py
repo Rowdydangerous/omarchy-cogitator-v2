@@ -260,7 +260,7 @@ class Suite:
                 installed[target] = files
         return installed
 
-    def install(self, journal):
+    def install(self, journal, with_runtime=False):
         installed = self.preflight()
         self.plugins.mkdir(parents=True, exist_ok=True)
         batch = Path(tempfile.mkdtemp(prefix=".cogitator-stage-", dir=self.plugins))
@@ -310,6 +310,10 @@ class Suite:
                 for plugin, stage, target in pending:
                     old = Path(journal["backup"]) / f"install-{plugin['replacementId']}-{time.time_ns()}"
                     publish_directory(stage, target, old, rollback)
+                if with_runtime:
+                    # Commit the coordinator last. A failed receipt or late
+                    # edit must unwind the plugin renames as well.
+                    self.sync_runtime(journal)
                 rollback.pop_all()
         finally:
             shutil.rmtree(batch, ignore_errors=True)
@@ -318,11 +322,11 @@ class Suite:
         if not self.journal.exists():
             raise RuntimeError("Prepare the suite before enabling it")
         journal = json.loads(self.journal.read_text())
-        self.sync_runtime(journal)
         if journal["phase"] == "active":
+            self.sync_runtime(journal)
             print("Suite already active; original snapshot preserved.")
             return
-        self.install(journal)
+        self.install(journal, with_runtime=True)
         self.run(["omarchy-shell", "shell", "rescanPlugins"])
         expected = {p["replacementId"] for p in self.baselines}
         for _ in range(100):
@@ -334,8 +338,24 @@ class Suite:
             raise RuntimeError("Installed suite was not fully discovered; config was not switched")
         # Record the pre-switch config too: native installer may have added the
         # coordinator since prepare. Never discard those bytes without a copy.
+        if self.config.is_symlink():
+            raise RuntimeError("shell.json became a symlink; preserved")
         if self.config.exists():
-            atomic_write(Path(journal["backup"]) / "shell-before-switch.json", self.config.read_bytes())
+            raw = self.config.read_bytes()
+            live = json.loads(raw)
+            if live != journal["applied"]:
+                # Native registration may add the coordinator and enable it.
+                def without_rite(config):
+                    result = dict(config)
+                    for key in ("plugins", "disabledPlugins"):
+                        result[key] = [e for e in result.get(key, []) if entry_id(e) != "cogitator-rite"]
+                    return result
+
+                if without_rite(live) != without_rite(journal["before"]):
+                    raise RuntimeError("shell.json changed during engagement; preserved")
+            atomic_write(Path(journal["backup"]) / "shell-before-switch.json", raw)
+        elif journal["originalBytes"] is not None:
+            raise RuntimeError("shell.json removed during engagement; preserved")
         journal["phase"] = "switching"
         self.save(journal)
         atomic_write(self.config, json_bytes(journal["applied"]), journal["originalMode"])
@@ -349,8 +369,7 @@ class Suite:
         journal = json.loads(self.journal.read_text())
         if journal["phase"] != "active":
             raise RuntimeError("Suite must be active before refreshing plugin sources")
-        self.sync_runtime(journal)
-        self.install(journal)
+        self.install(journal, with_runtime=True)
         self.run(["omarchy-shell", "shell", "rescanPlugins"])
         print("Suite sources refreshed; routing and original snapshot preserved.")
 
@@ -364,8 +383,12 @@ class Suite:
         if core.is_symlink() or not (core / ".cogitator-v2-installed").is_file():
             raise RuntimeError("Coordinator installation is foreign; preserved")
         receipt = core / ".cogitator-runtime.json"
-        if receipt.exists():
-            if json.loads(receipt.read_text())["files"] != file_hashes(target):
+        if target.is_symlink() or receipt.is_symlink():
+            raise RuntimeError("Coordinator QML or receipt is a symlink; preserved")
+        original = file_hashes(target)
+        previous = receipt.read_bytes() if receipt.exists() else None
+        if previous is not None:
+            if json.loads(previous)["files"] != original:
                 raise RuntimeError("Coordinator QML has local edits; preserved")
         else:
             # A native checkout is safe only while the tracked QML is pristine.
@@ -381,7 +404,10 @@ class Suite:
             runpy.run_path(str(ROOT / "scripts/frame-style.py"))["apply_core_frames"](stage, self.root)
             runpy.run_path(str(ROOT / "scripts/voice-style.py"))["apply_voice"](stage, self.root, core=True)
             candidate_hashes = file_hashes(stage)
-            if candidate_hashes == file_hashes(target):
+            if (target.is_symlink() or receipt.is_symlink() or file_hashes(target) != original
+                    or (receipt.read_bytes() if receipt.exists() else None) != previous):
+                raise RuntimeError("Coordinator changed during staging; preserved")
+            if candidate_hashes == original:
                 return
             with ExitStack() as rollback:
                 old = Path(journal["backup"]) / f"coordinator-qml-{time.time_ns()}"

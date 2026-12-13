@@ -404,8 +404,19 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(target.read_text(), "USER EDIT")
 
     def test_failed_refresh_restores_entire_live_batch_and_can_retry(self):
+        source = self.root / "qml/Service.qml"
+        source.parent.mkdir()
+        source.write_text("FIRST")
+        core = self.suite.plugins / "cogitator-rite"
+        coordinator = core / "qml/Service.qml"
+        coordinator.parent.mkdir(parents=True)
+        coordinator.write_text("NATIVE")
+        (core / ".cogitator-v2-installed").write_text("owned")
         self.suite.prepare()
         self.suite.enable()
+        receipt = core / ".cogitator-runtime.json"
+        previous = receipt.read_bytes()
+        source.write_text("SECOND")
         config = self.suite.config.read_bytes()
         live = [self.suite.plugins / name for name in ("cogitator.bar", "cogitator.clock")]
         original = [(p / "Entry.qml").read_bytes() for p in live]
@@ -421,9 +432,45 @@ class LifecycleTests(unittest.TestCase):
         with patch.object(Path, "rename", interrupt), self.assertRaisesRegex(OSError, "publication"):
             self.suite.refresh()
         self.assertEqual([(p / "Entry.qml").read_bytes() for p in live], original)
+        self.assertEqual(coordinator.read_text(), "FIRST")
+        self.assertEqual(receipt.read_bytes(), previous)
         self.assertEqual(self.suite.config.read_bytes(), config)
         self.suite.refresh()
+        self.assertEqual(coordinator.read_text(), "SECOND")
         self.assertEqual([(p / "Entry.qml").read_text() for p in live], ["NEW CODE"] * 2)
+
+    def test_enable_refuses_late_shell_edits(self):
+        self.suite.prepare(True)
+        edited = copy.deepcopy(CONFIG)
+        edited["idle"]["lock"] = 999
+        self.suite.config.parent.mkdir(exist_ok=True, parents=True)
+        self.suite.config.write_text(json.dumps(edited))
+        with self.assertRaisesRegex(RuntimeError, "shell.json"):
+            self.suite.enable()
+        self.assertEqual(json.loads(self.suite.config.read_text()), edited)
+        self.suite.disable()
+        self.assertEqual(json.loads(self.suite.config.read_text()), edited)
+
+    def test_coordinator_edit_during_staging_is_preserved(self):
+        source = self.root / "qml"
+        source.mkdir()
+        (source / "Service.qml").write_text("NEW")
+        core = self.suite.plugins / "cogitator-rite"
+        (core / "qml").mkdir(parents=True)
+        (core / ".cogitator-v2-installed").write_text("owned")
+        live = core / "qml/Service.qml"
+        live.write_text("NATIVE")
+        self.suite.prepare(True)
+        copytree = module.shutil.copytree
+
+        def edit(src, *args, **kwargs):
+            if src == source:
+                live.write_text("USER EDIT")
+            return copytree(src, *args, **kwargs)
+
+        with patch.object(module.shutil, "copytree", edit), self.assertRaisesRegex(RuntimeError, "preserved"):
+            self.suite.enable()
+        self.assertEqual(live.read_text(), "USER EDIT")
 
     def test_refresh_keeps_identical_plugin_directories(self):
         self.suite.prepare()
