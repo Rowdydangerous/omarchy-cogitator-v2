@@ -3,10 +3,19 @@
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 failures=0
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 check() {
   local label="$1"; shift
-  if "$@" >/dev/null 2>&1; then printf 'PASS: %s\n' "$label"
-  else printf 'FAIL: %s\n' "$label" >&2; failures=$((failures + 1)); fi
+  if timeout -k 5s 180s "$@" >"$log" 2>&1; then
+    printf 'PASS: %s\n' "$label"
+  else
+    local status=$?
+    printf 'FAIL: %s (exit %s)\n' "$label" "$status" >&2
+    if (( status == 124 || status == 137 )); then echo 'Check exceeded 180s or was killed' >&2; fi
+    tail -80 "$log" >&2
+    failures=$((failures + 1))
+  fi
 }
 
 check "manager syntax" bash -n "$ROOT/scripts/cogitator"

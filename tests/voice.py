@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+from qml_check import compile_qml
 import tempfile
 import unittest
 
@@ -155,15 +156,7 @@ assert.equal(matchesQuery(null, "maint"), false);
                     if path.endswith(".js"):
                         self.assertEqual((stage / path).read_bytes(), original, path)
                 for name in changed:
-                    path = stage / name
-                    content = path.read_bytes()
-                    result = subprocess.run(["qmllint", "-I", "/usr/share/omarchy/shell", str(path)], capture_output=True)
-                    if result.returncode:
-                        path.write_bytes(originals[name])
-                        before = subprocess.run(["qmllint", "-I", "/usr/share/omarchy/shell", str(path)], capture_output=True)
-                        path.write_bytes(content)
-                        self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                         (before.returncode, before.stdout, before.stderr), (domain, name, result.stderr))
+                    compile_qml(stage / name)
             core = Path(work) / "core"
             shutil.copytree(ROOT / "qml", core)
             frames["apply_core_frames"](core)
@@ -172,7 +165,7 @@ assert.equal(matchesQuery(null, "maint"), false);
             self.assertIn('id: "apps"', routes)
             self.assertIn('label: "Application Cogitator"', routes)
             for relative in ("menu/Menu.qml", "launcher/Launcher.qml", "prop/Prop.qml"):
-                subprocess.run(["qmllint", "-I", "/usr/share/omarchy/shell", str(core / relative)], check=True)
+                compile_qml(core / relative)
 
 
 if __name__ == "__main__":
