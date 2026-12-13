@@ -19,6 +19,7 @@ SH
 printf '#!/bin/bash\nprintf "menu:%%s\\n" "$*" >> "$FAKE_CALLS"\n' > "$fake/bin/omarchy-menu"
 chmod +x "$fake/bin/omarchy-shell" "$fake/bin/omarchy-menu"
 export PATH="$fake/bin:$PATH"
+export HOME="$fake" XDG_CONFIG_HOME="$fake/.config"
 export XDG_STATE_HOME="$fake/state"
 router="$ROOT/scripts/cogitator-menu"
 
@@ -51,5 +52,24 @@ export FAKE_UNAVAILABLE=1
 rm "$fake/calls"
 "$router"
 grep -q "menu:toggle" "$fake/calls"
+
+# Upgrade only the owned route, even if the description appears elsewhere.
+mkdir -p "$HOME/.config/hypr"
+# shellcheck disable=SC1090
+source "$ROOT/scripts/cogitator" --help >/dev/null
+printf '%s\n' '-- Cogitator applications' "$BIND_BEGIN" 'legacy_route()' "$BIND_END" > "$BINDINGS_FILE"
+printf 'user_route()' >> "$BINDINGS_FILE"
+install_keybinding
+install_keybinding
+[[ $(grep -c '^o.rebind("SUPER + ALT + SPACE"' "$BINDINGS_FILE") == 1 ]]
+grep -q '^legacy_route()' "$BINDINGS_FILE"
+remove_keybinding
+printf '%s\n%s' '-- Cogitator applications' 'user_route()' | cmp - "$BINDINGS_FILE"
+
+printf '%s\n' "$BIND_BEGIN" "$BIND_END" 'user_route()' "$BIND_BEGIN" "$BIND_END" > "$BINDINGS_FILE"
+cp "$BINDINGS_FILE" "$fake/original"
+if install_keybinding 2>"$fake/error"; then exit 1; fi
+if remove_keybinding 2>"$fake/error"; then exit 1; fi
+cmp "$fake/original" "$BINDINGS_FILE"
 
 printf 'Router test passed.\n'

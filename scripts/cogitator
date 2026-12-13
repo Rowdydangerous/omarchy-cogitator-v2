@@ -287,21 +287,13 @@ ensure_crt_snippet() {
   local want="false"
   [[ $(conf_value CRT_GLOBAL true) == true ]] && want="true"
   [[ -f $HYPR_LUA ]] || { printf 'No looknfeel.lua; global CRT skipped.\n' >&2; return; }
-  if grep -qF -- "$CRT_BEGIN" "$HYPR_LUA"; then
-    [[ $want == true ]] || { remove_crt_snippet; return; }
-    # The frag file may have been re-rendered (e.g. intensity changed via
-    # hand-edit + apply); reload so Hyprland picks up the new values.
-    hyprctl reload >/dev/null
-    return
-  fi
-  [[ $want == true ]] || return 0
-  if grep -rh --exclude="*.bak.*" "screen_shader" "$HOME/.config/hypr/" 2>/dev/null | grep -v "cogitator-v2-crt" | grep -q "screen_shader"; then
+  [[ $want == true ]] || { remove_crt_snippet; return; }
+  if ! grep -qF -e "$CRT_BEGIN" -e "$CRT_END" "$HYPR_LUA" &&
+    grep -rh --exclude="*.bak.*" "screen_shader" "$HOME/.config/hypr/" 2>/dev/null | grep -v "cogitator-v2-crt" | grep "screen_shader" >/dev/null; then
     printf 'Foreign screen_shader found; leaving Hyprland config alone.\n' >&2
     return
   fi
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  cat >> "$HYPR_LUA" <<EOF
-
+  python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CRT_BEGIN" ensure >/dev/null <<EOF || return 1
 $CRT_BEGIN
 -- While engaged, every window passes through the Cogitator phosphor
 -- treatment. Managed by cogitator-v2; delete this block to opt out.
@@ -312,19 +304,15 @@ hl.config({
 })
 $CRT_END
 EOF
+  # Even an unchanged block may point at a newly rendered shader.
   hyprctl reload >/dev/null
 }
 
 remove_crt_snippet() {
   [[ -f $HYPR_LUA ]] || return 0
-  grep -qF -- "$CRT_BEGIN" "$HYPR_LUA" || return 0
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  awk -v begin="$CRT_BEGIN" -v end="$CRT_END" '
-    $0 == begin { skip=1; next }
-    $0 == end { skip=0; next }
-    !skip { print }
-  ' "$HYPR_LUA" > "$HYPR_LUA.tmp"
-  mv "$HYPR_LUA.tmp" "$HYPR_LUA"
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CRT_BEGIN" remove) || return 1
+  [[ $result == changed ]] || return 0
   hyprctl reload >/dev/null
   printf 'Global CRT treatment removed; stock compositor config restored.\n'
 }
@@ -338,31 +326,9 @@ ensure_window_chamfer() {
   [[ $corner =~ ^[0-9]+$ ]] || corner=14
   (( corner >= 0 && corner <= 40 )) || corner=14
   [[ -f $HYPR_LUA ]] || { printf 'No looknfeel.lua; window chamfer skipped.\n' >&2; return; }
-  if grep -qF -- "$CHAMFER_BEGIN" "$HYPR_LUA"; then
-    if [[ $want != true ]]; then
-      remove_window_chamfer
-      return
-    fi
-    # Update only our existing cut depth; avoid rewriting identical geometry.
-    awk -v begin="$CHAMFER_BEGIN" -v end="$CHAMFER_END" -v corner="$corner" '
-      $0 == begin { managed=1 }
-      managed && /rounding = [0-9]+/ { sub(/rounding = [0-9]+/, "rounding = " corner) }
-      { print }
-      $0 == end { managed=0 }
-    ' "$HYPR_LUA" > "$HYPR_LUA.tmp"
-    if cmp -s "$HYPR_LUA" "$HYPR_LUA.tmp"; then
-      rm -f "$HYPR_LUA.tmp"
-    else
-      cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-      mv "$HYPR_LUA.tmp" "$HYPR_LUA"
-      hyprctl reload >/dev/null
-    fi
-    return
-  fi
-  [[ $want == true ]] || return 0
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  cat >> "$HYPR_LUA" <<EOF
-
+  [[ $want == true ]] || { remove_window_chamfer; return; }
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CHAMFER_BEGIN" ensure <<EOF
 $CHAMFER_BEGIN
 -- Triangular window cuts while engaged (rounding + power 1.0 = chamfered
 -- corners; Hyprland exposes no per-corner setting). Managed by
@@ -375,19 +341,16 @@ hl.config({
 })
 $CHAMFER_END
 EOF
+  ) || return 1
+  [[ $result == changed ]] || return 0
   hyprctl reload >/dev/null
 }
 
 remove_window_chamfer() {
   [[ -f $HYPR_LUA ]] || return 0
-  grep -qF -- "$CHAMFER_BEGIN" "$HYPR_LUA" || return 0
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  awk -v begin="$CHAMFER_BEGIN" -v end="$CHAMFER_END" '
-    $0 == begin { skip=1; next }
-    $0 == end { skip=0; next }
-    !skip { print }
-  ' "$HYPR_LUA" > "$HYPR_LUA.tmp"
-  mv "$HYPR_LUA.tmp" "$HYPR_LUA"
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CHAMFER_BEGIN" remove) || return 1
+  [[ $result == changed ]] || return 0
   hyprctl reload >/dev/null
   printf 'Window chamfer removed; stock corners restored.\n'
 }
@@ -404,28 +367,8 @@ prepare_config() {
 
 install_keybinding() {
   [[ -f $BINDINGS_FILE ]] || fail "no Hyprland bindings file at $BINDINGS_FILE"
-  if grep -qF -- "$BIND_BEGIN" "$BINDINGS_FILE"; then
-    # Upgrade the owned block without replacing surrounding user bindings.
-    if ! grep -qF 'Cogitator applications' "$BINDINGS_FILE"; then
-      cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-      python3 - "$BINDINGS_FILE" "$BIND_END" "$CONFIG_DIR/cogitator-menu apps" <<'PY'
-import json
-from pathlib import Path
-import sys
-path, end, command = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-raw = path.read_text()
-if raw.count(end) != 1:
-    raise SystemExit("Ambiguous managed keybinding block; preserved")
-binding = 'o.rebind("SUPER + ALT + SPACE", "Cogitator applications", ' + json.dumps(command) + ')\n'
-path.write_text(raw.replace(end, binding + end, 1))
-PY
-    fi
-    printf 'Cogitator SUPER+SPACE route already installed.\n'
-    return
-  fi
-  cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-  cat >> "$BINDINGS_FILE" <<EOF
-
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$BINDINGS_FILE" "$BIND_BEGIN" ensure <<EOF
 $BIND_BEGIN
 -- While engaged, SUPER+SPACE toggles the Application Cogitator; otherwise
 -- it falls through to the stock Omarchy menu. Managed by cogitator-v2;
@@ -435,19 +378,19 @@ o.bind("SUPER + SPACE", "Cogitator menu", "$CONFIG_DIR/cogitator-menu")
 o.rebind("SUPER + ALT + SPACE", "Cogitator applications", "$CONFIG_DIR/cogitator-menu apps")
 $BIND_END
 EOF
+  ) || return 1
+  if [[ $result == unchanged ]]; then
+    printf 'Cogitator SUPER+SPACE route already installed.\n'
+    return
+  fi
   printf 'SUPER+SPACE now routes via cogitator-menu (backup of bindings saved).\n'
 }
 
 remove_keybinding() {
   [[ -f $BINDINGS_FILE ]] || return 0
-  grep -qF -- "$BIND_BEGIN" "$BINDINGS_FILE" || return 0
-  cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-  awk -v begin="$BIND_BEGIN" -v end="$BIND_END" '
-    $0 == begin { skip=1; next }
-    $0 == end { skip=0; next }
-    !skip { print }
-  ' "$BINDINGS_FILE" > "$BINDINGS_FILE.tmp"
-  mv "$BINDINGS_FILE.tmp" "$BINDINGS_FILE"
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$BINDINGS_FILE" "$BIND_BEGIN" remove) || return 1
+  [[ $result == changed ]] || return 0
   printf 'Cogitator SUPER+SPACE route removed; stock binding restored.\n'
 }
 
