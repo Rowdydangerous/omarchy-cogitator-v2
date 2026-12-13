@@ -185,9 +185,13 @@ def restore_pending(signature=None, exclude=None):
             instance = record["instance"]
             if (signature and instance != signature) or instance == exclude:
                 continue
-            _, suspension = runtime_suspension(instance)
+            compositor, suspension = runtime_suspension(instance)
             if suspension.receipt != path or not suspension.suspended:
                 raise ValueError("unrecognized runtime receipt")
+            # A live watcher should not poll a departed session on every
+            # event. Keep the receipt for explicit recovery or a later start.
+            if exclude and not compositor.socket_path.is_socket() and not compositor.socket_path.with_name(".socket.sock").is_socket():
+                continue
             for attempt in range(3):
                 if suspension.reconcile(False, engaged() and boolean(read_settings(), "CRT_GLOBAL", True)):
                     break
