@@ -51,6 +51,22 @@ def inspect_theme(target, candidate=None):
     raise ValueError(f"Edited or unverified theme preserved; move it aside before retrying: {target}")
 
 
+def legacy_checkout(target):
+    """The old green installer cloned this checkout and stamped its version."""
+    if target.name != "cogitator-green" or not (target / ".git").is_dir():
+        return False
+    marker = target / MARKER
+    if (target.is_symlink() or (target / ".git").is_symlink() or marker.is_symlink()
+            or not marker.is_file() or marker.read_text().strip() != "0.3.0"):
+        return False
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", target, *args], text=True).strip()
+
+    return (git("remote", "get-url", "origin") in (ROOT.as_uri(), f"file://{ROOT}")
+            and not git("status", "--porcelain", "--untracked-files=all"))
+
+
 def stage_theme(stage, name, version, phosphor):
     if name == "custom":
         # The renderer writes relative to its own checkout. Give it a private
@@ -76,12 +92,13 @@ def stage_theme(stage, name, version, phosphor):
 
 def publish(name, version, phosphor):
     target = THEMES / f"cogitator-{name}"
-    with tempfile.TemporaryDirectory(prefix=".cogitator-theme-", dir=THEMES) as work:
-        stage = Path(work)
+    stage = Path(tempfile.mkdtemp(prefix=".cogitator-theme-", dir=THEMES))
+    try:
         files = stage_theme(stage, name, version, phosphor)
         (stage / RECEIPT).write_text(json.dumps({"theme": target.name, "files": files}) + "\n")
         exists = target.exists() or target.is_symlink()
-        if exists and inspect_theme(target, files) == files and (target / RECEIPT).is_file():
+        legacy = exists and legacy_checkout(target)
+        if exists and not legacy and inspect_theme(target, files) == files and (target / RECEIPT).is_file():
             return
         # RENAME_EXCHANGE leaves the verified old tree at the temporary path.
         # RENAME_NOREPLACE refuses a destination that appeared during staging.
@@ -89,6 +106,12 @@ def publish(name, version, phosphor):
         if rename(-100, os.fsencode(stage), -100, os.fsencode(target), 2 if exists else 1):
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code), target)
+        if legacy:
+            print(f"Previous green checkout retained at {stage}", file=sys.stderr)
+    finally:
+        # Never clean up an exchanged Git checkout, even on interruption.
+        if stage.exists() and not (stage / ".git").exists():
+            shutil.rmtree(stage)
 
 
 def main():

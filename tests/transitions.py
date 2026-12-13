@@ -79,6 +79,25 @@ cmd_palette amber
             self.assertNotEqual(grid.read_bytes(), before)
             self.assertEqual(list(theme.parent.iterdir()), [theme])
 
+    def test_pristine_legacy_green_checkout_is_retained_during_migration(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            target = home / ".config/omarchy/themes/cogitator-green"
+            subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(ROOT), target], check=True, timeout=30)
+            subprocess.run(["git", "-C", target, "remote", "set-url", "origin", ROOT.as_uri()], check=True)
+            (target / ".cogitator-v2-installed").write_text("0.3.0\n")
+            install = 'python3 "$SOURCE_DIR/scripts/theme-install.py" install green "$VERSION"'
+            edit = target / "colors.toml"
+            original = edit.read_bytes()
+            edit.write_text("# operator changes")
+            self.assertNotEqual(self.wrapper(home, install).returncode, 0)
+            self.assertEqual(edit.read_text(), "# operator changes")
+            edit.write_bytes(original)
+            result = self.wrapper(home, install)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / ".cogitator-theme.json").is_file())
+            self.assertEqual(len(list(target.parent.glob(".cogitator-*/.git"))), 1)
+
     def test_custom_color_refresh_updates_only_the_generated_grid(self):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
