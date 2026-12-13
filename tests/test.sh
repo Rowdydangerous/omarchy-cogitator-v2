@@ -4,10 +4,17 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 failures=0
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -f "$log"; rm -rf "$scratch"' EXIT
 check() {
   local label="$1"; shift
   if timeout -k 5s 180s "$@" >"$log" 2>&1; then
+    if grep -Eq '^OK \(skipped=[1-9]' "$log"; then
+      printf 'INCOMPLETE: %s\n' "$label" >&2
+      tail -8 "$log" >&2
+      failures=$((failures + 1))
+      return
+    fi
     printf 'PASS: %s\n' "$label"
   else
     local status=$?
@@ -53,7 +60,7 @@ check "CRT fullscreen suspension and service ownership" python3 "$ROOT/tests/crt
 check "Auspex launch survival and error reporting" python3 "$ROOT/tests/auspex-launch.py"
 check "refreshed bar baseline and sections" python3 "$ROOT/tests/bar.py"
 check "window chamfer" "$ROOT/tests/window-chamfer.sh"
-check "configure no-change" bash -c 'EDITOR=true "$1/scripts/cogitator" configure | grep -q "No changes"' _ "$ROOT"
+check "configure no-change" env HOME="$scratch" XDG_CONFIG_HOME="$scratch/.config" bash -c 'EDITOR=true "$1/scripts/cogitator" configure | grep -q "No changes"' _ "$ROOT"
 check "palette JSON" python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert all(k in p for k in ["background","surface","inactive","dim","normal","active","highlight","warning","critical"])' "$ROOT/palettes/green.json"
 check "render reproducible" bash -c '"$1/palettes/render.py" green amber red industrial --check' _ "$ROOT"
 check "palette JSONs" bash -c 'for p in amber red industrial; do python3 -c "import json,sys; p=json.load(open(sys.argv[1])); assert all(k in p for k in [\"background\",\"surface\",\"inactive\",\"dim\",\"normal\",\"active\",\"highlight\",\"warning\",\"critical\"])" "$1/palettes/$p.json" || exit 1; done' _ "$ROOT"
