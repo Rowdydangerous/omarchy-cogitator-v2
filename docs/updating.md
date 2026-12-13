@@ -16,7 +16,13 @@ journalctl --user -u cogitator-v2-transition -n 60 --no-pager
 The updater downloads the official GitHub repository's `main` branch into a
 separate managed source checkout at `~/.local/share/cogitator-v2/source/` (honoring
 `XDG_DATA_HOME`). After successful installation the `cogitator` shim and control
-backend point to that source. Existing source checkouts are not changed.
+backend point to that source. Separate development checkouts are not changed.
+
+The updater checks for `scripts/cogitator` and runs `omarchy plugin validate`
+on a temporary checkout before publishing the first download or fast-forwarding
+the managed checkout. If validation fails, the first download leaves no source
+or receipt. On later attempts the previous commit, working files, and receipt
+stay in place. Deployment does not start.
 
 - Engaged: deploy the updated coordinator, replacement plugins, controller, and
   generated settings, with one shell restart. Palette and wallpaper stay selected.

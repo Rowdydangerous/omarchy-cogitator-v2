@@ -44,19 +44,27 @@ class Updater:
             if self.git("branch", "--show-current", cwd=self.source) != "main":
                 raise RuntimeError("Update source is not on main; preserved")
             self.git("fetch", "--quiet", "origin", "main", cwd=self.source)
+            commit = self.git("rev-parse", "FETCH_HEAD", cwd=self.source)
             try:
-                self.git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD", cwd=self.source)
+                self.git("merge-base", "--is-ancestor", "HEAD", commit, cwd=self.source)
             except subprocess.CalledProcessError:
                 raise RuntimeError("Update source has local commits or a diverged branch; preserved")
+            # Validate the exact commit we'll merge, even if another fetch changes FETCH_HEAD.
+            with tempfile.TemporaryDirectory(prefix=".update-", dir=self.data) as temp:
+                stage = Path(temp) / "candidate"
+                self.git("worktree", "add", "--quiet", "--detach", str(stage), commit, cwd=self.source)
+                try:
+                    self.validate(stage)
+                finally:
+                    self.git("worktree", "remove", "--force", str(stage), cwd=self.source)
             # Git refuses diverged branches and conflicting untracked files;
             # never reset, clean, stash, or discard user work automatically.
-            self.git("merge", "--ff-only", "FETCH_HEAD", cwd=self.source)
+            self.git("merge", "--ff-only", commit, cwd=self.source)
         else:
             stage = Path(tempfile.mkdtemp(prefix=".update-", dir=self.data))
             try:
                 self.git("clone", "--quiet", "--branch", "main", "--single-branch", self.repository, str(stage))
-                if not (stage / "scripts/cogitator").is_file():
-                    raise RuntimeError("Downloaded source is missing scripts/cogitator")
+                self.validate(stage)
                 stage.rename(self.source)
                 self.receipt.write_text(json.dumps({"repository": self.repository}) + "\n")
             finally:
@@ -93,8 +101,10 @@ class Updater:
             subprocess.run(["omarchy", "plugin", "disable", "cogitator-rite"], env=self.env, check=True)
         subprocess.run(["bash", str(self.source / "scripts/cogitator"), command], env=self.env, check=True)
 
-    def validate(self):
-        subprocess.run(["omarchy", "plugin", "validate", str(self.source)], env=self.env, check=True)
+    def validate(self, candidate):
+        if not (candidate / "scripts/cogitator").is_file():
+            raise RuntimeError("Downloaded source is missing scripts/cogitator")
+        subprocess.run(["omarchy", "plugin", "validate", str(candidate)], env=self.env, check=True)
 
     def update(self):
         self.state.mkdir(parents=True, exist_ok=True)
@@ -119,7 +129,6 @@ class Updater:
             record_path = backup / "update.json"
             record_path.write_text(json.dumps(record, indent=2) + "\n")
             try:
-                self.validate()
                 self.deploy()
             except Exception:
                 record["phase"] = "failed"

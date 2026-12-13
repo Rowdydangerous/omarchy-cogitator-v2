@@ -26,6 +26,13 @@ class UpdateTests(unittest.TestCase):
         self.commit("initial")
         self.updater = Updater(ROOT, self.work / "data", self.work / "state/cogitator-v2",
                                self.work / "config", str(self.author))
+        validator = self.work / "omarchy"
+        validator.write_text("""#!/bin/sh
+test "$1 $2" = "plugin validate" || exit 2
+test ! -f "$3/invalid" || exit 42
+""")
+        validator.chmod(0o755)
+        self.updater.env["PATH"] = f"{self.work}:{self.updater.env['PATH']}"
 
     def git(self, *args, cwd=None):
         return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
@@ -34,6 +41,35 @@ class UpdateTests(unittest.TestCase):
     def commit(self, message):
         self.git("add", "-A", cwd=self.author)
         self.git("commit", "--quiet", "-m", message, cwd=self.author)
+
+    def reject_candidate(self):
+        (self.author / "invalid").touch()
+        self.commit("invalid plugin")
+        with patch.object(self.updater, "preflight"), patch.object(self.updater, "deploy") as deploy:
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                self.updater.update()
+            self.assertEqual(failure.exception.returncode, 42)
+            deploy.assert_not_called()
+
+    def test_invalid_first_download_publishes_neither_source_nor_receipt(self):
+        self.reject_candidate()
+        self.assertFalse(self.updater.source.exists())
+        self.assertFalse(self.updater.receipt.exists())
+        self.assertEqual(list(self.updater.data.iterdir()), [])
+
+    def test_invalid_update_preserves_published_checkout_and_user_files(self):
+        first = self.updater.prepare_source()
+        source = self.updater.source
+        receipt = self.updater.receipt.read_bytes()
+        (source / "notes").write_text("user file")
+        (self.author / "scripts/cogitator").write_text("rejected replacement")
+        self.reject_candidate()
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=source), first)
+        self.assertEqual((source / "scripts/cogitator").read_text(), "#!/bin/bash\nexit 0\n")
+        self.assertFalse((source / "invalid").exists())
+        self.assertEqual((source / "notes").read_text(), "user file")
+        self.assertEqual(self.updater.receipt.read_bytes(), receipt)
+        self.assertEqual(self.git("worktree", "list", "--porcelain", cwd=source).count("worktree "), 1)
 
     def test_clone_fast_forward_and_unrelated_untracked_file_preserved(self):
         first = self.updater.prepare_source()
