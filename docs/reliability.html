@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>omarchy-cogitator · Reliability review</title>
+<style>
+  body { max-width: 68rem; margin: auto; padding: 3vw; background: #101714; color: #e0ede4;
+         font: 1rem/1.55 system-ui,sans-serif }
+  h1,h2,strong,a { color: #86eba0 }
+  h2 { margin-top: 2rem }
+  code,small { color: #f8c778 }
+  section { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap: 1rem }
+  article { border: 1px solid #426250; padding: 1rem; background: #19241e }
+  h3 { margin: .25rem 0 }
+  nav { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center }
+  nav b { border: 1px solid #86eba0; padding: .5rem }
+  @media print { * { color: black!important; background: white!important } }
+</style>
+<main>
+<small>OMARCHY-COGITATOR / STABILIZATION / DECEMBER 2026</small>
+<h1>Where changes can fail safely</h1>
+<p>Review base <code>fc2f400</code> · <a href="https://github.com/Rowdydangerous/omarchy-cogitator-v2/milestone/1">Issues and acceptance criteria</a></p>
+<h2>What escaped earlier checks</h2>
+<p>The wrapper changed in 17 of the 50 commits sampled at <code>234d11c</code>.
+Several commands made their own decisions about overwriting files. A successful
+single-file test missed failures between steps: an accepted request could go stale,
+a plugin could fail after another was published, and a compositor reload could fail
+after the last managed line was removed.</p>
+<nav aria-label="Review model">
+<b>Capture original</b> → <b>Stage</b> → <b>Recheck ownership</b> → <b>Publish</b> → <b>Verify or recover</b>
+</nav>
+<p>Use this model to review each write. A group of renames with exception handling
+can recover from a failed call; it does not provide a single crash-atomic transaction.</p>
+<section>
+<article><small>#12 · THEME</small><h3>Install a palette</h3>
+<p><code>theme-install.py</code> owns validation, content receipts and the Linux directory exchange.
+Foreign or edited targets stop publication. Previous green Git checkouts are retained on migration.</p>
+<strong>Probe:</strong> fail a render, change a managed file, repeat custom color selection.</article>
+<article><small>#13 · SUITE</small><h3>Refresh a batch</h3>
+<p><code>cogitator-suite.py</code> stages plugins, verifies ownership again and publishes the coordinator last.
+Failed publication unwinds completed renames. Rollback maps only known replacement IDs.</p>
+<strong>Probe:</strong> interrupt the second rename, inject a receipt failure, edit settings during staging.</article>
+<article><small>#15–16 · RECOVERY</small><h3>Restore user settings</h3>
+<p><code>managed-block.py</code> checks marker order before editing Lua. The wrapper retains a pending reload
+and snapshot when cleanup fails. Each backup has a unique name.</p>
+<strong>Probe:</strong> truncate a block, cross its markers, fail a reload and retry.</article>
+<article><small>#17 · SETTINGS</small><h3>Accept a save</h3>
+<p><code>control-backend.py</code> serializes requests. The worker checks the revision again before writing.
+Failed enqueue leaves the file alone. Failures after saving still require the settings backup.</p>
+<strong>Probe:</strong> overlap requests and change the file before the worker starts.</article>
+<article><small>#14 · UPDATES</small><h3>Promote a revision</h3>
+<p><code>update-source.py</code> validates a candidate checkout before advancing the managed source.
+A deployment failure after promotion is recorded separately.</p>
+<strong>Probe:</strong> reject an invalid first clone and a bad fast-forward in a local Git fixture.</article>
+<article><small>#10–11, #18 · HOST</small><h3>Exercise real interfaces</h3>
+<p>Compile staged panels with Qt 6, exercise both notification layouts, mount real Quickshell windows
+on isolated Sway and use a fixture compositor for shader recovery.</p>
+<strong>Probe:</strong> delay the contrast sampler, change palettes, interrupt a watcher and restore by instance.</article>
+</section>
+<h2>Remaining work before a live release</h2>
+<p>Run <code>bash tests/test.sh</code> on each supported Omarchy build. Verify notification placement,
+systemd transitions, hardware hotplug and fullscreen shader recovery in a disposable Hyprland session.
+Record the installed revision separately from the source revision.</p>
+<p>Next design opportunity: make recovery after abrupt process termination as testable as
+ordinary publication failures. A durable per-root publication record would allow a new process to
+identify the last completed rename. Test interruption between every pair of writes before introducing it.</p>
+</main>
+</html>
