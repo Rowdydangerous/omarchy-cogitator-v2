@@ -64,7 +64,8 @@
       "status": "adapted-baseline",
       "adaptations": [
         "Forward the cloned bar's approved non-authentication service proxies to per-entry facades",
-        "Use a debounced inotify visibility watcher and a unique clone IPC target"
+        "Use a debounced inotify visibility watcher and a unique clone IPC target",
+        "Discard outdated transparent-bar contrast samples and retry the newest palette"
       ],
       "sourceManifest": "/usr/share/omarchy/shell/plugins/bar/manifest.json",
       "sourceManifestSha256": "cdb1e824279ff44d8e48d8aea4e17a4dd9c115d6cc8d3ddf5c964fba12b143bb",

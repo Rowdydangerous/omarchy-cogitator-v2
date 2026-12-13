@@ -13,6 +13,9 @@ case that triggers this. Keep the shipped palette wallpapers opaque. PNG headers
 are read directly so this check has no image-library dependency.
 """
 import struct
+import runpy
+import shutil
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +40,7 @@ def png_has_alpha(path):
         chunk = data[offset + 4:offset + 8]
         if chunk == b"IHDR":
             # width(4) height(4) bit-depth(1) color-type(1)
+            assert data[offset + 16] == 8, f"{path.name} must be 8-bit"
             color_type = data[offset + 17]
         elif chunk == b"tRNS":
             return True
@@ -55,3 +59,12 @@ for path in WALLPAPERS:
     )
 
 print(f"{len(WALLPAPERS)} palette wallpapers are opaque")
+
+if shutil.which("magick") or shutil.which("convert"):
+    renderer = runpy.run_path(str(ROOT / "palettes/render.py"))
+    with tempfile.TemporaryDirectory() as work:
+        render = renderer["render_background"]
+        render.__globals__["ROOT"] = Path(work)
+        image = Path(work) / "custom-grid.png"
+        render(renderer["custom_palette"]("#7CFF6B"), image)
+        assert not png_has_alpha(image), "Renderer reintroduced a transparent grid"

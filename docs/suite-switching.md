@@ -109,6 +109,12 @@ visibility commands work even when their IPC nudge reaches the fallback.
 The watcher sleeps between filesystem events; it does not periodically poll.
 The packaged shell is not modified.
 
+Transparent bars sample the wallpaper for contrast. Palette, wallpaper, position
+and strip-size changes invalidate outstanding samples. The bar resamples the
+latest state after a stale lookup finishes and falls back to the current theme
+text on failure. Generated grids are flattened onto black before export; saved
+wallpapers are never rewritten to correct contrast.
+
 The bar baseline includes `centerBegin`, `centerEnd`, and tray-drawer sections
 from Omarchy 4.5.0-3. Existing entries in every section switch in place, retaining
 settings and order. The refresh does not add Bluetooth, microphone, monitor,

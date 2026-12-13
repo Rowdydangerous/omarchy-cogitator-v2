@@ -1552,17 +1552,26 @@ Item {
     })
   }
 
+  // Theme and wallpaper changes can arrive separately while the previous
+  // sample is running. Coalesce them, but never publish an obsolete result.
+  property int foregroundRevision: 0
   function scheduleTransparentForegroundRefresh() {
+    foregroundRevision++
     if (!requestedTransparent) {
+      transparentForegroundTimer.stop()
       transparentForeground = themeForeground
       return
     }
+    if (transparentForeground !== themeForeground && transparentForeground !== themeContrastForeground)
+      transparentForeground = themeForeground
     transparentForegroundTimer.restart()
   }
 
   function refreshTransparentForeground() {
     if (!requestedTransparent || transparentForegroundProc.running) return
 
+    transparentForegroundProc.revision = foregroundRevision
+    transparentForegroundProc.sample = ""
     transparentForegroundProc.command = [
       "omarchy-bar-text-color",
       root.position,
@@ -1575,6 +1584,7 @@ Item {
 
   onRequestedTransparentChanged: scheduleTransparentForegroundRefresh()
   onPositionChanged: scheduleTransparentForegroundRefresh()
+  onBarSizeChanged: scheduleTransparentForegroundRefresh()
   onThemeForegroundChanged: scheduleTransparentForegroundRefresh()
   onThemeContrastForegroundChanged: scheduleTransparentForegroundRefresh()
 
@@ -1587,19 +1597,25 @@ Item {
 
   Process {
     id: transparentForegroundProc
+    property int revision: -1
+    property string sample: ""
     stdout: SplitParser {
       onRead: function(line) {
         var value = String(line || "").trim()
-        if (!/^#[0-9A-Fa-f]{6}$/.test(value)) return
-
-        root.foregroundAnimationEnabled = false
-        root.transparentForeground = value
-        if (root.requestedTransparent) {
-          root.useTransparentForeground = true
-          root.transparent = true
-        }
-        root.restoreForegroundAnimation()
+        if (/^#[0-9A-Fa-f]{6}$/.test(value)) transparentForegroundProc.sample = value
       }
+    }
+    onExited: function(exitCode) {
+      if (!root.requestedTransparent) return
+      if (revision !== root.foregroundRevision) {
+        transparentForegroundTimer.restart()
+        return
+      }
+      root.foregroundAnimationEnabled = false
+      root.transparentForeground = exitCode === 0 && sample ? sample : root.themeForeground
+      root.useTransparentForeground = true
+      root.transparent = true
+      root.restoreForegroundAnimation()
     }
   }
 
