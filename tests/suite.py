@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -264,6 +265,31 @@ class LifecycleTests(unittest.TestCase):
         # Historical baseline remains in the recovery journal, never discarded.
         self.assertIn({"id": "cogitator-rite"}, journal["before"]["plugins"])
 
+    def test_disable_retry_preserves_independent_control_added_while_active(self):
+        self.suite.prepare(True)
+        self.suite.enable()
+        live = json.loads(self.suite.config.read_text())
+        control = {"id": "cogitator.control", "compact": True}
+        live["plugins"].append(control)
+        live["bar"]["layout"]["center"].append(control)
+        live["bar"]["centerAnchor"] = "cogitator.control"
+        self.suite.config.write_text(json.dumps(live))
+        replace = os.replace
+
+        def interrupt(path, target):
+            if target == self.suite.journal:
+                raise OSError("journal write failed")
+            return replace(path, target)
+
+        with patch.object(os, "replace", interrupt), self.assertRaisesRegex(OSError, "journal"):
+            self.suite.disable()
+        self.suite.disable()
+        restored = json.loads(self.suite.config.read_text())
+        self.assertIn(control, restored["plugins"])
+        self.assertIn(control, restored["bar"]["layout"]["center"])
+        self.assertEqual(restored["bar"]["centerAnchor"], "cogitator.control")
+        self.suite.finish()
+
     def test_disable_removes_legacy_coordinator_without_other_edits(self):
         before = copy.deepcopy(CONFIG)
         before["plugins"].append("cogitator-rite")
@@ -326,6 +352,31 @@ class LifecycleTests(unittest.TestCase):
             self.suite.refresh()
         self.assertEqual((core / "qml/Service.qml").read_text(), "USER EDIT")
 
+    def test_failed_runtime_receipt_write_restores_code_and_allows_retry(self):
+        source = self.root / "qml/Service.qml"
+        source.parent.mkdir()
+        source.write_text("FIRST")
+        core = self.suite.plugins / "cogitator-rite"
+        live = core / "qml/Service.qml"
+        live.parent.mkdir(parents=True)
+        live.write_text("NATIVE")
+        (core / ".cogitator-v2-installed").write_text("owned")
+        self.suite.prepare(True)
+        self.suite.enable()
+        source.write_text("SECOND")
+        replace = os.replace
+
+        def interrupt(path, target):
+            if target == core / ".cogitator-runtime.json":
+                raise OSError("receipt write failed")
+            return replace(path, target)
+
+        with patch.object(os, "replace", interrupt), self.assertRaisesRegex(OSError, "receipt"):
+            self.suite.refresh()
+        self.assertEqual(live.read_text(), "FIRST")
+        self.suite.refresh()
+        self.assertEqual(live.read_text(), "SECOND")
+
     def test_interrupted_atomic_switch_can_restore(self):
         journal = self.suite.prepare(True)
         journal["phase"] = "switching"
@@ -334,6 +385,45 @@ class LifecycleTests(unittest.TestCase):
         self.suite.disable()
         self.assertFalse(self.suite.config.exists())
         self.suite.finish()
+
+    def test_refresh_preserves_edits_made_during_validation(self):
+        self.suite.prepare()
+        self.suite.enable()
+        target = self.suite.plugins / "cogitator.clock/Entry.qml"
+        (self.root / "plugins/clock/Entry.qml").write_text("NEW SOURCE")
+        run = self.suite.run
+
+        def edit_during_validation(args):
+            if args[:3] == ["omarchy", "plugin", "validate"] and Path(args[-1]).name == "cogitator.media":
+                target.write_text("USER EDIT")
+            return run(args)
+
+        self.suite.run = edit_during_validation
+        with self.assertRaisesRegex(RuntimeError, "preserved"):
+            self.suite.refresh()
+        self.assertEqual(target.read_text(), "USER EDIT")
+
+    def test_failed_refresh_restores_entire_live_batch_and_can_retry(self):
+        self.suite.prepare()
+        self.suite.enable()
+        config = self.suite.config.read_bytes()
+        live = [self.suite.plugins / name for name in ("cogitator.bar", "cogitator.clock")]
+        original = [(p / "Entry.qml").read_bytes() for p in live]
+        for name in ("bar", "clock"):
+            (self.root / "plugins" / name / "Entry.qml").write_text("NEW CODE")
+        rename = Path.rename
+
+        def interrupt(path, target):
+            if target == live[1] and path.parent.parent == self.suite.plugins:
+                raise OSError("interrupted publication")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", interrupt), self.assertRaisesRegex(OSError, "publication"):
+            self.suite.refresh()
+        self.assertEqual([(p / "Entry.qml").read_bytes() for p in live], original)
+        self.assertEqual(self.suite.config.read_bytes(), config)
+        self.suite.refresh()
+        self.assertEqual([(p / "Entry.qml").read_text() for p in live], ["NEW CODE"] * 2)
 
     def test_refresh_keeps_identical_plugin_directories(self):
         self.suite.prepare()
