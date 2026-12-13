@@ -99,7 +99,7 @@ find_menu_clone() { find_clone "$MENU_SOURCE"; }
 write_snapshot() {
   local previous="$1" previous_bg
   # The CLI returns a display label; rollback needs the actual file path.
-  previous_bg=$(readlink -f "$STATE_HOME/omarchy/current/background" 2>/dev/null || true)
+  previous_bg=$(readlink -e "$STATE_HOME/omarchy/current/background" 2>/dev/null || true)
   mkdir -p "$STATE_DIR" "$BACKUP_ROOT"
   local backup=""
   if [[ -f $SHELL_JSON ]]; then
@@ -631,7 +631,7 @@ _unit_disable() {
   fi
   if ! $suite_restore; then
     if [[ -f $plugin_dst/$MARKER ]]; then
-      omarchy plugin disable "$PLUGIN_ID" || true
+      omarchy plugin disable "$PLUGIN_ID"
     else
       echo "Plugin install not ours; leaving files, only restoring theme selection." >&2
     fi
@@ -639,10 +639,10 @@ _unit_disable() {
   if $suite_restore; then
     python3 "$SOURCE_DIR/scripts/cogitator-suite.py" disable
   fi
-  remove_crt_snippet || true
-  remove_window_chamfer || true
+  remove_crt_snippet
+  remove_window_chamfer
   omarchy theme set "$previous"
-  if [[ -n $previous_bg ]]; then set_background_if_changed "$previous_bg" || true; fi
+  if [[ -n $previous_bg ]]; then set_background_if_changed "$previous_bg"; fi
   omarchy restart shell
   if $suite_restore; then
     python3 "$SOURCE_DIR/scripts/cogitator-suite.py" finish
@@ -670,7 +670,10 @@ cmd_status() {
 
 cmd_enable() {
   local current
-  current=$(current_theme)
+  if [[ ! -f $SNAPSHOT ]]; then
+    current=$(omarchy theme current) || fail "cannot determine the theme to restore"
+    [[ $current =~ [^[:space:]] && $current != *$'\n'* ]] || fail "invalid theme to restore"
+  fi
   [[ -d $SOURCE_DIR/.git ]] || fail "repo is not a git checkout; native install needs one"
   cmd_install
   if [[ -f $SNAPSHOT ]]; then
@@ -878,8 +881,8 @@ cmd_uninstall() {
     rm -f "$HOME/.local/bin/cogitator"
   fi
   remove_crt_auto_service
-  remove_crt_snippet || true
-  remove_window_chamfer || true
+  remove_crt_snippet
+  remove_window_chamfer
   remove_keybinding
   if [[ ${1:-} == --purge ]]; then
     rm -rf "$CONFIG_DIR" "$STATE_DIR"

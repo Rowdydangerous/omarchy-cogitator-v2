@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Settings must not redeploy/restart; palette must not add a source refresh."""
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -13,6 +14,42 @@ API = runpy.run_path(str(ROOT / "scripts/control-backend.py"))
 
 
 class TransitionTests(unittest.TestCase):
+    def wrapper(self, home, commands):
+        env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
+                   XDG_CONFIG_HOME=str(home / ".config"), COGITATOR_FOREGROUND="1")
+        return subprocess.run(["bash", "-c", '''source "$1/scripts/cogitator" --help >/dev/null
+omarchy() { echo "$*" >> "$HOME/native"; }
+export -f omarchy
+''' + commands, "_", str(ROOT)], env=env, capture_output=True, text=True, timeout=15)
+
+    def test_failed_theme_query_stops_before_install(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            for query in ("return 1", "printf '  '", "echo partial; return 1"):
+                result = self.wrapper(home, f'''
+omarchy() {{ {query}; }}
+cmd_install() {{ touch "$HOME/installed"; exit 1; }}
+cmd_enable
+''')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((home / "installed").exists())
+
+    def test_failed_cleanup_keeps_restore_snapshot_for_retry(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            snapshot = home / "snapshot"
+            snapshot.write_text("{}")
+            for failure in ("remove_crt_snippet", "remove_window_chamfer", "set_background_if_changed"):
+                result = self.wrapper(home, f'''
+remove_crt_auto_service() {{ :; }}
+restore_herald() {{ :; }}
+restore_menu_overlay() {{ :; }}
+{failure}() {{ return 1; }}
+_unit_disable "$HOME/plugin" "$HOME/theme" stock wallpaper "$HOME/snapshot"
+''')
+                self.assertNotEqual(result.returncode, 0, failure)
+                self.assertTrue(snapshot.exists())
+
     def test_exact_native_github_coordinator_is_recognized_without_marker(self):
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
