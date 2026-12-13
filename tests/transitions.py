@@ -34,6 +34,51 @@ cmd_enable
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((home / "installed").exists())
 
+    def test_palette_refuses_foreign_and_edited_themes(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            theme = home / ".config/omarchy/themes/cogitator-amber"
+            switch = '''
+mkdir -p "$STATE_DIR"
+echo '{}' > "$SNAPSHOT"
+set_conf() { :; }
+prepare_config() { :; }
+cmd_palette amber
+'''
+            theme.mkdir(parents=True)
+            art = theme / "personal.png"
+            art.write_bytes(b"user artwork")
+            self.assertNotEqual(self.wrapper(home, switch).returncode, 0)
+            self.assertEqual(art.read_bytes(), b"user artwork")
+            self.assertFalse((home / "native").exists())
+            art.unlink()
+            theme.rmdir()
+            result = self.wrapper(home, switch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (theme / "colors.toml").write_text("# my theme")
+            self.assertNotEqual(self.wrapper(home, switch).returncode, 0)
+            self.assertEqual((theme / "colors.toml").read_text(), "# my theme")
+            (home / "native").unlink()
+            result = self.wrapper(home, 'python3 "$SOURCE_DIR/scripts/theme-install.py" uninstall amber "$VERSION"')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((home / "native").exists())
+
+    def test_failed_custom_render_preserves_last_complete_theme(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            render = 'python3 "$SOURCE_DIR/scripts/theme-install.py" install custom "$VERSION" '
+            result = self.wrapper(home, render + "'#12ff34'")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            theme = home / ".config/omarchy/themes/cogitator-custom"
+            grid = theme / "backgrounds/cogitator-custom-grid.png"
+            before = grid.read_bytes()
+            self.assertNotEqual(self.wrapper(home, render + "invalid").returncode, 0)
+            self.assertEqual(grid.read_bytes(), before)
+            result = self.wrapper(home, render + "'#ee2211'")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(grid.read_bytes(), before)
+            self.assertEqual(list(theme.parent.iterdir()), [theme])
+
     def test_failed_cleanup_keeps_restore_snapshot_for_retry(self):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)

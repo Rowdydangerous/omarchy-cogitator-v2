@@ -597,9 +597,7 @@ _unit_enable() {
     omarchy plugin add "$REPO_URL" --yes
   fi
   stamp_owned_install "$HOME/.config/omarchy/plugins/$PLUGIN_ID"
-  rm -rf "$HOME/.config/omarchy/themes/$THEME_SLUG"
-  git clone -- "$REPO_URL" "$HOME/.config/omarchy/themes/$THEME_SLUG"
-  printf '%s\n' "$VERSION" > "$HOME/.config/omarchy/themes/$THEME_SLUG/$MARKER"
+  python3 "$SOURCE_DIR/scripts/theme-install.py" install green "$VERSION"
   local selected_palette
   selected_palette=$(conf_value PALETTE green)
   if [[ $selected_palette == green ]]; then
@@ -764,34 +762,25 @@ cmd_palette() {
     *) fail "usage: cogitator palette <green|amber|red|industrial|custom>" ;;
   esac
   [[ -f $SNAPSHOT ]] || fail "engage first: cogitator enable"
-  local slug="cogitator-$name" src="$SOURCE_DIR/themes/cogitator-$name"
-  if [[ $name == green ]]; then
-    src="$SOURCE_DIR"
-  elif [[ $name == custom ]]; then
-    local hex
+  local slug="cogitator-$name" hex=""
+  if [[ $name == custom ]]; then
     hex=$(conf_value CUSTOM_PHOSPHOR "")
     [[ -n $hex ]] || fail "set CUSTOM_PHOSPHOR (e.g. \"#7CFF6B\") in $CONF_FILE first"
-    python3 "$SOURCE_DIR/palettes/render.py" custom --phosphor "$hex" || fail "custom render failed"
-  else
-    [[ -d $src ]] || fail "palette theme missing from repo; render first"
   fi
+  python3 "$SOURCE_DIR/scripts/palette-background.py" remember
+  python3 "$SOURCE_DIR/scripts/theme-install.py" install "$name" "$VERSION" "$hex"
   set_conf PALETTE "$name"
   prepare_config
   queue_transition bash -c '
     set -euo pipefail
-    slug="$1"; src="$2"; project="$3"; dst="$HOME/.config/omarchy/themes/$slug"
-    python3 "$project/scripts/palette-background.py" remember
-    rm -rf "$dst"
-    mkdir -p "$dst"
-    if [[ "$src" == */themes/* ]]; then cp -a "$src/." "$dst/"; else cp -a "$src/colors.toml" "$src/shell.toml" "$src/icons.theme" "$src/backgrounds" "$dst/"; fi
-    printf "%s\n" "0.3.0" > "$dst/.cogitator-v2-installed"
-    omarchy theme set "$slug"
+    slug="$1"; project="$2"; dst="$HOME/.config/omarchy/themes/$slug"
     default_bg=$(python3 "$project/scripts/palette-background.py" select "${slug#cogitator-}" "$dst")
+    omarchy theme set "$slug"
     current_bg=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null || true)
     if [[ ! -f $current_bg ]] || ! cmp -s "$current_bg" "$default_bg"; then
       omarchy theme bg set "$default_bg"
     fi
-  ' _ "$slug" "$src" "$SOURCE_DIR"
+  ' _ "$slug" "$SOURCE_DIR"
   printf 'Palette %s queued. Shell surfaces follow the theme file live.\n' "$name"
 }
 
@@ -868,17 +857,9 @@ cmd_uninstall() {
   elif [[ -e $PLUGIN_DST ]]; then
     fail "plugin dir exists but is not ours; remove it manually"
   fi
-  if owned_by_us "$THEME_DST"; then
-    omarchy theme remove "$THEME_SLUG"
-  elif [[ -e $THEME_DST ]]; then
-    fail "theme dir exists but is not ours; remove it manually"
-  fi
   local extra
-  for extra in "$HOME/.config/omarchy/themes"/cogitator-*/; do
-    [[ -d $extra ]] || continue
-    if [[ -f ${extra%/}/$MARKER ]]; then
-      omarchy theme remove "$(basename "${extra%/}")"
-    fi
+  for extra in green amber red industrial custom; do
+    python3 "$SOURCE_DIR/scripts/theme-install.py" uninstall "$extra" "$VERSION"
   done
   if [[ -L $HOME/.local/bin/cogitator && $(readlink "$HOME/.local/bin/cogitator") == "$SOURCE_DIR/scripts/cogitator" ]]; then
     rm -f "$HOME/.local/bin/cogitator"
