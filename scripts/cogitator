@@ -118,9 +118,10 @@ write_snapshot() {
     if [[ -d $plugdir && ! -f $plugdir/$HERALD_MARKER && ! -f $plugdir/.cogitator-suite.json ]]; then
       herald_backup="$BACKUP_ROOT/notifications-$(date +%Y%m%d-%H%M%S)"
       mkdir -p "$herald_backup"
-      cp -a -- "$plugdir/Service.qml" \
-        "$plugdir/components/NotificationCard.qml" \
-        "$herald_backup/"
+      cp -a -- "$plugdir/Service.qml" "$herald_backup/"
+      if [[ -f $plugdir/components/NotificationCard.qml ]]; then
+        cp -a -- "$plugdir/components/NotificationCard.qml" "$herald_backup/"
+      fi
     fi
   fi
   menu_clone=$(find_menu_clone)
@@ -555,7 +556,9 @@ restore_herald() {
       return 0
     fi
     cp -a -- "$backup/Service.qml" "$clone_dir/Service.qml"
-    cp -a -- "$backup/NotificationCard.qml" "$clone_dir/components/NotificationCard.qml"
+    if [[ -f $backup/NotificationCard.qml ]]; then
+      cp -a -- "$backup/NotificationCard.qml" "$clone_dir/components/NotificationCard.qml"
+    fi
     rm -f "$clone_dir/$HERALD_MARKER"
   else
     # We created the clone: remove it when provably ours (receipt or
