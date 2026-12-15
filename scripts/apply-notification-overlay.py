@@ -57,7 +57,7 @@ SURFACE_STOCK = """      anchors { top: true; bottom: true; right: true }
 
       mask: Region { item: surface.showingNotifications ? deck : null }"""
 
-DECK_PATCHES = (
+DECK_COMMON = (
     ("  readonly property int gap: Style.space(6)",
      "  readonly property int gap: Style.space(22)"),
     ("    var room = screen.height - marginsFor(targetDisplayName).top - gap",
@@ -73,6 +73,35 @@ DECK_PATCHES = (
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round(parent.height * 0.22) - service.gap"""),
+)
+
+TOAST_FRAME = """
+
+              Rectangle {
+                anchors.fill: parent
+                color: "transparent"
+                border.width: Style.space(2)
+                border.color: toastCard.row.urgency === 2 ? Commons.Color.urgent : Commons.Color.notifications.countdown
+                Rectangle {
+                  anchors.bottom: parent.top
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: severity.implicitWidth + Style.space(20)
+                  height: Style.space(18)
+                  color: parent.border.color
+                  opacity: toastCard.contentOpacity
+                  Text {
+                    id: severity
+                    anchors.centerIn: parent
+                    text: toastCard.row.urgency === 2 ? "CRITICAL" : (toastCard.row.urgency === 0 ? "NOTICE" : "ADVISORY")
+                    color: Commons.Color.notifications.background
+                    font.family: "monospace"
+                    font.bold: true
+                    font.pixelSize: Style.space(11)
+                  }
+                }
+              }"""
+
+DECK_PATCHES = DECK_COMMON + (
     ("        width: service.notificationWidth + motionInset + surface.margins.right",
      "        width: service.notificationWidth + 2 * motionInset"),
     ("""          id: deck
@@ -86,35 +115,37 @@ DECK_PATCHES = (
               scene: service
               cardWidth: deck.width""",
      """            Toast {
-              id: heraldToast
+              id: toastCard
               required property var model
               row: model
               scene: service
-              cardWidth: deck.width
+              cardWidth: deck.width""" + TOAST_FRAME),
+)
 
-              Rectangle {
-                anchors.fill: parent
-                color: "transparent"
-                border.width: Style.space(2)
-                border.color: heraldToast.row.urgency === 2 ? Commons.Color.urgent : Commons.Color.notifications.countdown
-                Rectangle {
-                  anchors.bottom: parent.top
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  width: severity.implicitWidth + Style.space(20)
-                  height: Style.space(18)
-                  color: parent.border.color
-                  opacity: heraldToast.contentOpacity
-                  Text {
-                    id: severity
-                    anchors.centerIn: parent
-                    text: heraldToast.row.urgency === 2 ? "CRITICAL" : (heraldToast.row.urgency === 0 ? "NOTICE" : "ADVISORY")
-                    color: Commons.Color.notifications.background
-                    font.family: "monospace"
-                    font.bold: true
-                    font.pixelSize: Style.space(11)
-                  }
-                }
-              }"""),
+# 4.6 measures each toast separately. Center the deck, preserving the
+# right-relative card coordinates used by its hover and keyboard handlers.
+VARIABLE_TOAST = """            Toast {
+              id: toastCard
+              required property var model
+              row: model
+              scene: service
+              // Positioned explicitly rather than anchored right: Toast mirrors
+              // its own subtree in RTL locales, which would flip anchors.right.
+              x: deck.width - width
+              baseWidth: service.notificationWidth
+              maxWidth: surface.maxCardWidth"""
+VARIABLE_DECK_PATCHES = DECK_COMMON + (
+    ("        width: surface.maxCardWidth + motionInset + surface.margins.right",
+     "        width: surface.maxCardWidth + 2 * motionInset"),
+    ("""          id: deck
+          anchors.right: parent.right
+          anchors.rightMargin: surface.margins.right
+          width: service.layout.width""",
+     """          id: deck
+          anchors.horizontalCenter: parent.horizontalCenter
+          y: service.gap
+          width: service.layout.width"""),
+    (VARIABLE_TOAST, VARIABLE_TOAST + TOAST_FRAME),
 )
 
 
@@ -128,6 +159,8 @@ def main():
         return 0
     deck = "id: surfaceVariants" in text
     patches = DECK_PATCHES if deck else COLUMN_PATCHES
+    if deck and "id: toastCard" in text:
+        patches = VARIABLE_DECK_PATCHES
     # Hand-styled columns may lack the explanatory comment. Require all
     # three centered blocks, not unrelated alignment hints elsewhere.
     centered = (COLUMN_HERALD.split("\n", 1)[1], ALIGN_HERALD, CARD_HERALD)

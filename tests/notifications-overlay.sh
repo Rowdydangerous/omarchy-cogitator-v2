@@ -65,7 +65,7 @@ if [[ -f $stock/Toast.qml ]]; then
   cmp "$stock/Toast.qml" "$deck/Toast.qml"
   test ! -e "$deck/components/NotificationCard.qml"
   cp -R "$stock" "$tmp/changed"
-  sed -i 's/cardWidth: deck.width/cardWidth: 350/' "$tmp/changed/Service.qml"
+  sed -i 's/cardWidth: deck.width/cardWidth: 350/;s/maxWidth: surface.maxCardWidth/maxWidth: 350/' "$tmp/changed/Service.qml"
   refuse_drift "$tmp/changed"
   cp -R "$stock" "$tmp/remasked"
   sed -i 's/? deck : null/? clipper : null/' "$tmp/remasked/Service.qml"

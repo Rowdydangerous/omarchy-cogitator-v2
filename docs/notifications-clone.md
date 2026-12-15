@@ -23,6 +23,9 @@ room for severity tabs, and keyboard reachability uses the new top offset.
 Each stock `Toast` gets a palette-colored outline and a severity tab;
 `Toast.qml` still owns the content, actions, and timers. No legacy card
 or `components/` directory is needed.
+The 4.5 fixed-width and 4.6 variable-width decks have separate checks.
+For 4.6 the deck stays centered while each toast keeps its own measured
+width and right-relative coordinates for pointer and keyboard interaction.
 
 **Vendored service (`popupColumn`):**
 

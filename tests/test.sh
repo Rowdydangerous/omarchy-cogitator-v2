@@ -1,6 +1,8 @@
 #!/bin/bash
 # Regression suite. Read-only except temp dirs.
 set -euo pipefail
+# Temporary HOME fixtures cannot use per-user mise trust records.
+export PATH="/usr/bin:$PATH"
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 failures=0
 log=$(mktemp)
@@ -87,7 +89,7 @@ for line in open(sys.argv[1]):
 for key in ["PALETTE","CRT_ENABLED","CRT_GLOBAL","CRT_INTENSITY","CRT_AUTO_VIDEO","CRT_AUTO_VIDEO_CLASSES","WINDOW_CHAMFER","WINDOW_CORNER","FLICKER","NOISE","PERSISTENCE","GHOSTING","SCREEN_BURN","BRIGHTNESS_FALLOFF","BACKGROUND_BURN","BACKGROUND_BURN_OPACITY","TEXT_STREAMING","WORKSPACE_RITES","COGITATOR_PROP","ANIMATION_LEVEL"]:
     assert key in raw, key
 ' "$ROOT/config/cogitator.conf.example"
-check "no system writes" bash -c '! grep -R "/usr/share/omarchy" "$1/scripts" "$1/qml" "$1/palettes" --include="*.py" --include="*.qml" --include="*.js" --include="cogitator*" --exclude="*.pyc" | grep -v "Never edit" | grep -v "OMARCHY_PATH:-" | grep -v "OMARCHY_PATH=os.environ.get" | grep -v "self.defaults = Path(defaults" | grep -v "source = Path"' _ "$ROOT"
+check "no system writes" bash -c '! grep -R "/usr/share/omarchy" "$1/scripts" "$1/qml" "$1/palettes" --include="*.py" --include="*.qml" --include="*.js" --include="cogitator*" --exclude="*.pyc" | grep -v "Never edit" | grep -v "OMARCHY_PATH:-" | grep -v "OMARCHY_PATH=os.environ.get" | grep -vF "OMARCHY_PATH = Path(os.environ.get" | grep -v "self.defaults = Path(defaults" | grep -v "source = Path"' _ "$ROOT"
 check "no escaping imports" bash -c '! grep -R "\.\./\.\." "$1/qml" --include="*.qml"' _ "$ROOT"
 check "marker-guarded removal" bash -c 'grep -q "owned_by_us" "$1/scripts/cogitator"' _ "$ROOT"
 check "native install path" bash -c 'grep -q "omarchy plugin add" "$1/scripts/cogitator"' _ "$ROOT"
