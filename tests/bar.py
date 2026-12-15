@@ -67,9 +67,12 @@ console.log("Refreshed bar section and widget identity checks pass");
         with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
             work = Path(directory)
             shutil.copytree(ROOT / "plugins/bar", work / "bar")
+            shutil.copytree(ROOT / "plugins/indicators", work / "indicators")
             for script, function in (("frame-style", "apply_frames"), ("voice-style", "apply_voice"),
                                      ("menu-style", "apply_menu"), ("icon-style", "apply_icons")):
-                runpy.run_path(str(ROOT / "scripts" / (script + ".py")))[function](work / "bar")
+                apply = runpy.run_path(str(ROOT / "scripts" / (script + ".py")))[function]
+                for folder in ("bar", "indicators"):
+                    apply(work / folder)
             for name in ("Commons", "Ui"):
                 (work / name).symlink_to(Path("/usr/share/omarchy/shell") / name, target_is_directory=True)
             # Util.execDetached uses bash -lc. Block that route entirely; only
@@ -101,7 +104,20 @@ print(contrast if text == "#e8dcc0" else text)
             file.write_text(r'''import QtQuick
 import Quickshell
 import "bar" as Bar
+import "indicators" as Indicators
 ShellRoot {
+  QtObject {
+    id: host
+    property bool stayAwake: true
+    function pluginShellForBarEntry(key, name) { return entry }
+    function firstPartyServiceFor(id) { return id === "omarchy.idle" ? host : null }
+  }
+  QtObject {
+    id: entry
+    property string pluginId: "fixture.begin"
+    function firstPartyServiceFor(id) { return null }
+  }
+  Component { id: indicators; Indicators.Indicators {} }
   Component {
     id: widget
     Item {
@@ -115,7 +131,7 @@ ShellRoot {
   QtObject {
     id: registry
     property var widgets: ({
-      "fixture.begin": {component: widget}, "fixture.clock": {component: widget},
+      "fixture.begin": {component: indicators}, "fixture.clock": {component: widget},
       "fixture.end": {component: widget}
     })
     property int revision: 0
@@ -123,9 +139,10 @@ ShellRoot {
   }
   Bar.Bar {
     id: bar
+    shell: host
     barWidgetRegistry: registry
     barConfig: ({position: "top", background: "opaque", layout: {
-      left: [], centerBegin: [{id: "fixture.begin", custom: 1}],
+      left: [], centerBegin: [{id: "fixture.begin", items: ["StayAwake"]}],
       center: [{id: "fixture.clock"}], centerEnd: [{id: "fixture.end", custom: 2}], right: []
     }})
   }
@@ -141,6 +158,17 @@ ShellRoot {
         console.error("BAD_BAR_SLOTS " + JSON.stringify(regions)); Qt.exit(1); return;
       }
       var end = slots.filter(function(slot) { return slot.region === "centerEnd"; })[0];
+      var sigils = slots.find(s => s.region === "centerBegin").activeItem;
+      if (JSON.stringify(sigils.activeIndicatorIds) !== '["StayAwake"]' || sigils.implicitWidth <= 0) {
+        console.error("NO_STAY_AWAKE"); Qt.exit(1); return;
+      }
+      host.stayAwake = false;
+      bar.centerSectionRevealHeld = true;
+      if (!sigils.revealInactiveIndicators || sigils.activeIndicatorIds.length) {
+        console.error("NO_INDICATOR_PEEK"); Qt.exit(1); return;
+      }
+      host.stayAwake = true;
+      bar.centerSectionRevealHeld = false;
       if (end.activeItem.settings.custom !== 2 || typeof end.activeItem.bar.barSize !== "number") {
         console.error("BAD_BAR_FACADE"); Qt.exit(1); return;
       }
@@ -189,7 +217,8 @@ ShellRoot {
             self.assertIn("BAR_WINDOW_OK", output)
             samples = (work / "samples").read_text().splitlines()
             self.assertEqual(list(dict.fromkeys(samples)), ["#4fd06a", "#e8a33d", "#e03a30", "#e8dcc0"])
-            for error in ("TypeError", "ReferenceError", "Binding loop", "Unable to assign"):
+            for error in ("TypeError", "ReferenceError", "Binding loop", "Unable to assign",
+                          "Cannot assign", "Indicator loader error"):
                 self.assertNotIn(error, output)
 
 

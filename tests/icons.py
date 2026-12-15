@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check native icon states, packaging, and unchanged interaction contracts."""
+import json
 from pathlib import Path
 import runpy
 import shutil
@@ -107,6 +108,25 @@ assert.equal(weatherKind("invalid"), "unknown");
                 relative = "../icons" if domain == "indicators" else "icons"
                 self.assertIn(f'import "{relative}" as CogitatorIcons', content)
                 compile_qml(file)
+
+    def test_indicator_package_matches_available_host_status_sources(self):
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work) / "indicators"
+            shutil.copytree(ROOT / "plugins/indicators", stage)
+            apply_icons(stage)
+            catalog = json.loads((stage / "manifest.json").read_text())
+            choices = {opt["value"] for opt in catalog["barWidget"]["schema"][0]["options"]}
+            host = Path("/usr/share/omarchy/shell/plugins/bar/indicators")
+            for name in ("PasswordlessLogin", "PasswordlessSudo", "RemoteSession"):
+                source = host / f"{name}.qml"
+                if source.is_file():
+                    self.assertIn(name, choices)
+                    self.assertEqual((stage / "indicators" / source.name).read_bytes(), source.read_bytes())
+            if not shutil.which("omarchy-voxtype-status") and shutil.which("voxtype"):
+                self.assertIn("voxtype status --follow", (stage / "indicators/Dictation.qml").read_text())
+            if '"--status"' in (host / "ScreenRecording.qml").read_text():
+                self.assertIn('["omarchy-capture-screenrecording", "--status"]',
+                              (stage / "indicators/ScreenRecording.qml").read_text())
 
     def test_drift_is_detected_instead_of_partial_icon_replacement(self):
         with tempfile.TemporaryDirectory() as work:

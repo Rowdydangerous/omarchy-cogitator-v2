@@ -48,7 +48,8 @@
       "sourceId": "omarchy.background",
       "replacementId": "cogitator.background",
       "path": "plugins/background",
-      "status": "stock-baseline",
+      "status": "adapted-baseline",
+      "adaptations": ["Remove ScreenMoveRemap, retired by Omarchy 4.6"],
       "sourceManifest": "/usr/share/omarchy/shell/plugins/background/manifest.json",
       "sourceManifestSha256": "f1e3eeb5ebd67738bb3a6ed24cfefe831d0fd5785c7d85f8b050c18788b8f265",
       "baselineFiles": {
@@ -65,7 +66,8 @@
       "adaptations": [
         "Forward the cloned bar's approved non-authentication service proxies to per-entry facades",
         "Use a debounced inotify visibility watcher and a unique clone IPC target",
-        "Discard outdated transparent-bar contrast samples and retry the newest palette"
+        "Discard outdated transparent-bar contrast samples and retry the newest palette",
+        "Avoid retired ScreenMoveRemap and support both 4.5 and 4.6 widget hover interfaces"
       ],
       "sourceManifest": "/usr/share/omarchy/shell/plugins/bar/manifest.json",
       "sourceManifestSha256": "cdb1e824279ff44d8e48d8aea4e17a4dd9c115d6cc8d3ddf5c964fba12b143bb",
@@ -226,7 +228,8 @@
       "sourceId": "omarchy.image-picker",
       "replacementId": "cogitator.image-picker",
       "path": "plugins/image-picker",
-      "status": "stock-baseline",
+      "status": "adapted-baseline",
+      "adaptations": ["Use the menu scrim when Omarchy 4.6 omits the image picker scrim"],
       "sourceManifest": "/usr/share/omarchy/shell/plugins/image-picker/manifest.json",
       "sourceManifestSha256": "b255a60b42c927b1d6e191ca5a70a30fb537601a1a13b95c4bcc0646f7d6f64b",
       "baselineFiles": {
@@ -240,7 +243,8 @@
       "sourceId": "omarchy.indicators",
       "replacementId": "cogitator.indicators",
       "path": "plugins/indicators",
-      "status": "stock-baseline",
+      "status": "adapted-baseline",
+      "adaptations": ["Read the cloned bar's indicator peek on Omarchy 4.6", "Load status probes only for the visible bar orientation"],
       "cloneRelocations": [
         {
           "source": "../indicators",
