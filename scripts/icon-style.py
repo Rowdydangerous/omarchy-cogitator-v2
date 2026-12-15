@@ -45,7 +45,12 @@ def host_indicators(stage, manifest):
     command = '["omarchy-capture-screenrecording", "--status"]'
     if recording.is_file() and command in recording.read_text():
         target = stage / "indicators/ScreenRecording.qml"
-        target.write_text(replace_once(target.read_text(), '["pgrep", "--quiet", "-f", "^gpu-screen-recorder"]', command))
+        native = recording.read_text()
+        if "PwNodePeakMonitor {" in native and "recordedMicrophone" in native:
+            # The custom icon hides BarIconButton's font glyph (width zero).
+            target.write_text(native.replace("root.glyphPaintedWidth", "(root.componentPaintedWidth || root.iconSize)"))
+        else:
+            target.write_text(replace_once(target.read_text(), '["pgrep", "--quiet", "-f", "^gpu-screen-recorder"]', command))
 
 
 def apply_icons(stage, root=ROOT):
@@ -238,8 +243,9 @@ def apply_icons(stage, root=ROOT):
     relative = "../icons" if domain == "indicators" else "icons"
     file.write_text(f'import "{relative}" as CogitatorIcons\n' + raw)
     if domain == "indicators":
+        host_indicators(stage, manifest)
         for indicator in (stage / "indicators").glob("*.qml"):
-            if indicator.name == "Dnd.qml":
+            if indicator.name in ("Dnd.qml", "PasswordlessLogin.qml", "PasswordlessSudo.qml", "RemoteSession.qml"):
                 continue
             source = indicator.read_text()
             if "BarIndicator {" not in source:
@@ -289,6 +295,5 @@ def apply_icons(stage, root=ROOT):
   }
 ''' + source[end:]
             indicator.write_text('import "../icons" as CogitatorIcons\n' + source)
-        host_indicators(stage, manifest)
     shutil.copytree(root / "shared/icons", stage / "icons", dirs_exist_ok=True)
     return True

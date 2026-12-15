@@ -49,7 +49,9 @@
       "replacementId": "cogitator.background",
       "path": "plugins/background",
       "status": "adapted-baseline",
-      "adaptations": ["Remove ScreenMoveRemap, retired by Omarchy 4.6"],
+      "adaptations": [
+        "Remove ScreenMoveRemap, retired by Omarchy 4.6"
+      ],
       "sourceManifest": "/usr/share/omarchy/shell/plugins/background/manifest.json",
       "sourceManifestSha256": "f1e3eeb5ebd67738bb3a6ed24cfefe831d0fd5785c7d85f8b050c18788b8f265",
       "baselineFiles": {
@@ -130,6 +132,19 @@
       }
     },
     {
+      "sourceId": "omarchy.camera",
+      "replacementId": "cogitator.camera",
+      "path": "plugins/camera",
+      "status": "stock-baseline",
+      "omarchyVersion": "4.6.1-1",
+      "sourceManifest": "/usr/share/omarchy/shell/plugins/panels/camera/manifest.json",
+      "sourceManifestSha256": "7ca4d4db37d359a45abb469153f307ca09ed1ba56495cc6bf14b82f3275994a4",
+      "baselineFiles": {
+        "Panel.qml": "0534b8d3f957fb4cf29f83fd53a38d406924badfc33badf863c330233c01e91a",
+        "manifest.json": "7ca4d4db37d359a45abb469153f307ca09ed1ba56495cc6bf14b82f3275994a4"
+      }
+    },
+    {
       "sourceId": "omarchy.clipboard",
       "replacementId": "cogitator.clipboard",
       "path": "plugins/clipboard",
@@ -182,6 +197,23 @@
       }
     },
     {
+      "sourceId": "omarchy.dock",
+      "replacementId": "cogitator.dock",
+      "path": "plugins/dock",
+      "status": "stock-baseline",
+      "omarchyVersion": "4.6.1-1",
+      "sourceManifest": "/usr/share/omarchy/shell/plugins/dock/manifest.json",
+      "sourceManifestSha256": "cecf313f269463c9211dcb7d6a8e34e2769851bde7394ea97c9badca937c48af",
+      "baselineFiles": {
+        "AppGrid.qml": "97e528139a6e1246abf190639d1d2531628c1c480b36a80f96083ffb42955d6b",
+        "Dock.qml": "1c0bfbcec9470b32ddea52deeba1eab9b07695b6b031b0f6e096fc8b43849d98",
+        "DockModel.js": "f43ca688daef5b49f2fe3dd8eb07b2905660ed4c22b52a96f1feb83492c3cd8c",
+        "DockMovePreview.qml": "d4197394e60e89a74e7837c06cae50a7553e7ee0a20477ac0d4872ff4c5af738",
+        "DockWindow.qml": "f30e2b02367bb293952ef0301bb8d260818b77aff20d72026b8d5ccf75dfebb1",
+        "manifest.json": "cecf313f269463c9211dcb7d6a8e34e2769851bde7394ea97c9badca937c48af"
+      }
+    },
+    {
       "sourceId": "omarchy.dropbox",
       "replacementId": "cogitator.dropbox",
       "path": "plugins/dropbox",
@@ -195,6 +227,37 @@
         "Service.qml": "7bfdb9cbedcb374adf150453f918f36468b5ab4c600d0c990f6a61324d6900ae",
         "manifest.json": "03860bd138fd4dc87a2a683444018d506e542b408d43618866ae9010ba32f094",
         "status.py": "32a9be54c2149622bb96c2fc0742f490ea75f637bac13f07255c7c0095fcf835"
+      }
+    },
+    {
+      "sourceId": "omarchy.elsewhen",
+      "replacementId": "cogitator.elsewhen",
+      "path": "plugins/elsewhen",
+      "status": "stock-baseline",
+      "omarchyVersion": "4.6.1-1",
+      "sourceManifest": "/usr/share/omarchy/shell/plugins/panels/elsewhen/manifest.json",
+      "sourceManifestSha256": "c71ac75bf10be5c2c67c91f5899acfd90fa7d3ab2d374330dc47a8b9a3fdd3ac",
+      "baselineFiles": {
+        "Arc.js": "b9d2046868e68f8551bce8a2921cae9cbb546f323fe93f672667e09685daf014",
+        "ArcText.qml": "3d787c9650553aaba1eb05842de9757bf08abf0f5218bd42db1c86500dd4e3d2",
+        "Avatar.qml": "f91261b2cffc2c8deb65210c28049a37c49a8e0dab33f707439783becba1738c",
+        "CityMatches.qml": "5f142966d4263f715ace80e2b853a510b84502be5dff3f56997bdd8d0aa70207",
+        "CityRow.qml": "b3691d4eb95de0ab857bbd4480914d7e02210b817ba9e595b3e9a3da92b0fcd5",
+        "CitySearch.qml": "5923df00be0d40400816f4dff951fdd4cd7e667b7e81aeec4bedaa279b15e270",
+        "DaylightStrip.qml": "6dc85bee90f1e15ed70fb65a7ee535964b80dec1deacb649e18ba0c75bec4bb6",
+        "Globe.qml": "297a35236e928aefb837b197e673b81a7268834368653019f4fb93863d7d2943",
+        "GlobeFooter.qml": "a1a320e19df71eedcca8b6916db93a62da8afabf3db15f16369a0b1198d61d6d",
+        "GlobeModel.js": "18d1609e5b7c978709bed63d3178712cc2d934d7106ce8d00adf9a6e431af957",
+        "Greetings.js": "d65ca5ab3ccf96ad38d7e5e1543a6a50164c32d342792ef34c1d9987a93b9afa",
+        "HeroTitle.qml": "22218a8ce8250f11ae147ce2e73e8275e2418e56a23c06b43d92fe71f4fda6b5",
+        "MiniGlobe.qml": "83820872f03eba4c0e54bab2dd5636eeb66413aaa6dd261a33bdbeea52f42195",
+        "Model.js": "669cbfe9b28e65bea3673a003f771c1130a9ff0a8df1767dd385cf381f864c84",
+        "MoonDot.qml": "dc0eff75871eac3e3b99067b92093bb28eeb667ce5b261b34261b8f5340d7378",
+        "Panel.qml": "7f880865ecf2ffd0de5c7d167b2c09f5716b992affe27ff6e4fc223f9580a32e",
+        "Sun.js": "0b083eb24757513bfd06e4929aa85b41b9802a3212ad9575c5fa92a4676179bf",
+        "cities.json": "6e6127b929286d37b0adac0d2d1038a9bf9f32a8fc7e0a492bf8142286a9ad9a",
+        "manifest.json": "c71ac75bf10be5c2c67c91f5899acfd90fa7d3ab2d374330dc47a8b9a3fdd3ac",
+        "world.json": "b2aa85ab1f671ca76f1514b6f9e92b9f19ca2b0897b7b903abb7d31e44687ee6"
       }
     },
     {
@@ -229,7 +292,9 @@
       "replacementId": "cogitator.image-picker",
       "path": "plugins/image-picker",
       "status": "adapted-baseline",
-      "adaptations": ["Use the menu scrim when Omarchy 4.6 omits the image picker scrim"],
+      "adaptations": [
+        "Use the menu scrim when Omarchy 4.6 omits the image picker scrim"
+      ],
       "sourceManifest": "/usr/share/omarchy/shell/plugins/image-picker/manifest.json",
       "sourceManifestSha256": "b255a60b42c927b1d6e191ca5a70a30fb537601a1a13b95c4bcc0646f7d6f64b",
       "baselineFiles": {
@@ -244,7 +309,10 @@
       "replacementId": "cogitator.indicators",
       "path": "plugins/indicators",
       "status": "adapted-baseline",
-      "adaptations": ["Read the cloned bar's indicator peek on Omarchy 4.6", "Load status probes only for the visible bar orientation"],
+      "adaptations": [
+        "Read the cloned bar's indicator peek on Omarchy 4.6",
+        "Load status probes only for the visible bar orientation"
+      ],
       "cloneRelocations": [
         {
           "source": "../indicators",

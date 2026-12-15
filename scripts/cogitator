@@ -20,7 +20,7 @@
 # return immediately. Poll with `cogitator status`.
 set -euo pipefail
 
-readonly VERSION="0.3.0"
+readonly VERSION="0.4.0"
 readonly PLUGIN_ID="cogitator-rite"
 readonly THEME_SLUG="cogitator-green"
 readonly MARKER=".cogitator-v2-installed"

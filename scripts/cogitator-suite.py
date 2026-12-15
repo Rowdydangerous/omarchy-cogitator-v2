@@ -19,6 +19,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+OMARCHY_PATH = Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy"))
 RECEIPT = ".cogitator-suite.json"
 
 
@@ -271,6 +272,12 @@ class Suite:
                 stage = batch / plugin["replacementId"]
                 stage.mkdir()
                 shutil.copytree(self.root / plugin["path"], stage, dirs_exist_ok=True)
+                if plugin["sourceId"] == "omarchy.idle":
+                    # Keep the D-Bus helper, timeout model and service in sync.
+                    idle = OMARCHY_PATH / "shell/plugins/services/idle"
+                    if (idle / "screensaver.py").is_file() and "appInhibitors" in (idle / "Service.qml").read_text():
+                        for name in ("Service.qml", "IdleModel.js"):
+                            shutil.copy2(idle / name, stage / name)
                 if plugin["sourceId"] == "omarchy.menu":
                     shutil.copy2(self.root / "overlays/rowdy.menu/Menu.qml", stage / "Menu.qml")
                 if plugin["sourceId"] == "omarchy.notifications":

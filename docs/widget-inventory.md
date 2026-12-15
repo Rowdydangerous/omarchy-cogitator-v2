@@ -9,6 +9,7 @@ Exact imported release, manifests and file hashes are in `stock-baseline.json`.
 | Category | Plugin directories | Review focus |
 |---|---|---|
 | Bar engine | `bar` | Geometry, widget loading, popups, orientation, drag layout |
+| Omarchy 4.6 additions | `camera`, `elsewhen`, `dock` | Active camera controls, city settings and lazy globe, dock pins and edge preferences |
 | Simple widgets | `active-window`, `workspaces`, `keyboard-layout`, `microphone`, `system-update`, `tray`, `indicators`, `spacer` | Labels, interactions, tooltips, indicators and multiple instances |
 | Rich widgets | `agents`, `audio`, `bluetooth`, `clock`, `dropbox`, `monitor`, `network`, `power`, `tailscale`, `weather` | Popup geometry and all existing controls |
 | Media | `media` | Service plus widget; playback and cover-art popup |

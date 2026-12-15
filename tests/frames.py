@@ -13,7 +13,8 @@ apply_frames = styler["apply_frames"]
 expected = {"audio", "agents", "bluetooth", "clock", "dropbox", "monitor", "network",
             "power", "tailscale", "weather", "tray", "media", "clipboard", "emojis",
             "osd", "reminders", "polkit", "lock", "image-picker", "wifiqr",
-            "speedtest", "disk-speedtest", "menu", "notifications", "bar"}
+            "speedtest", "disk-speedtest", "menu", "notifications", "bar",
+            "camera", "dock", "elsewhen"}
 with tempfile.TemporaryDirectory() as work:
     styled_plugins = set()
     for plugin in sorted(expected):

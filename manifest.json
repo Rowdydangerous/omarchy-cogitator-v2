@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "cogitator-rite",
   "name": "omarchy-cogitator",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "Rowdydangerous",
   "license": "MIT",
-  "description": "Mechanicus-styled Auspex console, application search and four palettes, with an opt-in reversible shell suite and Control Sanctum.",
+  "description": "Warhammer 40K–inspired Adeptus Mechanicus desktop: grimdark Auspex, launcher, four palettes and an opt-in reversible shell suite.",
   "kinds": ["service"],
   "entryPoints": {
     "service": "qml/Service.qml"

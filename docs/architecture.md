@@ -11,7 +11,7 @@ See `widget-inventory.md` for the full catalogue and current runtime-use map.
 
 ## Current implementation boundary
 
-* `plugins/`: all 37 installed first-party plugins, imported as unstyled baselines.
+* `plugins/`: 40 stock-based roots, with per-release provenance in `docs/stock-baseline.json`. On Omarchy 4.6 the installer pairs the host idle service and timeout model with its D-Bus helper, uses the recorder's PipeWire meter, and frames the lazy keyboard panel for Elsewhen. The dock uses a local instance of Omarchy's application library and watches both shell configuration files because service clones do not receive the host's private library or configuration.
   Each root manifest uses `cogitator.<name>` and `omarchy.clonedFrom`.
 * `qml/`: existing working custom service, console, burn, Nexus and launcher.
 * `overlays/`: existing menu and notification styling, applied to staged suite

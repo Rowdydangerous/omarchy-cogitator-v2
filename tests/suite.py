@@ -116,7 +116,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(mapping, {"omarchy.bar": "cogitator.bar"})
 
     def test_optional_widgets_are_not_added_by_bar_refresh(self):
-        extras = ("bluetooth", "microphone", "monitor", "weather")
+        extras = ("bluetooth", "microphone", "monitor", "weather", "camera", "elsewhen")
         baselines = BASELINES + [
             {"sourceId": "omarchy." + slug, "replacementId": "cogitator." + slug,
              "path": "plugins/" + slug}
@@ -136,7 +136,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(module.rollback_config(config, after, after), config)
 
     def test_disabled_optional_widgets_remain_disabled(self):
-        extras = ("bluetooth", "microphone", "monitor", "weather")
+        extras = ("bluetooth", "microphone", "monitor", "weather", "camera", "elsewhen")
         baselines = BASELINES + [
             {"sourceId": "omarchy." + slug, "replacementId": "cogitator." + slug,
              "path": "plugins/" + slug}

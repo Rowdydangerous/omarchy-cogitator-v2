@@ -3,7 +3,7 @@
 ## Commands
 
 ```bash
-cogitator enable       # snapshot, install 37 roots, switch enabled components
+cogitator enable       # snapshot, install 40 roots, switch enabled components
 cogitator suite status # full journal: phase, selected plugins and original state
 cogitator apply        # deploy source changes without replacing the snapshot
 cogitator disable      # restore routes, layout, theme and background
