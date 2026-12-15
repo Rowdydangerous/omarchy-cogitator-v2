@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check native icon states, packaging, and unchanged interaction contracts."""
+import json
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
+from qml_check import compile_qml
 import tempfile
 import unittest
 
@@ -42,7 +44,6 @@ assert.equal(weatherKind("invalid"), "unknown");
                 stage = Path(work) / domain
                 shutil.copytree(ROOT / "plugins" / domain, stage)
                 model = (stage / "Model.js").read_bytes()
-                original_panel = (stage / "Panel.qml").read_text()
                 self.assertTrue(apply_icons(stage))
                 source = (stage / "Panel.qml").read_text()
                 self.assertEqual((stage / "Model.js").read_bytes(), model)
@@ -50,17 +51,7 @@ assert.equal(weatherKind("invalid"), "unknown");
                     self.assertIn(handler, source)
                 self.assertIn("tooltipText:", source)
                 self.assertTrue((stage / "icons/IconState.js").is_file())
-                # Match the suite's existing stock-panel lint regression check.
-                # The Qt 6 analyzer can loop on these host-scoped panel types;
-                # analyze the standalone icon components separately below.
-                command = ["qmllint", "-I", "/usr/share/omarchy/shell", str(stage / "Panel.qml")]
-                result = subprocess.run(command, capture_output=True, timeout=15)
-                if result.returncode:
-                    (stage / "Panel.qml").write_text(original_panel)
-                    baseline = subprocess.run(command, capture_output=True, timeout=15)
-                    (stage / "Panel.qml").write_text(source)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                     (baseline.returncode, baseline.stdout, baseline.stderr))
+                compile_qml(stage / "Panel.qml")
             for icon in (ROOT / "shared/icons").glob("*.qml"):
                 source = icon.read_text()
                 self.assertNotIn("MultiEffect", source)
@@ -90,7 +81,6 @@ assert.equal(weatherKind("invalid"), "unknown");
                 voice(stage)
                 original_models = {p: p.read_bytes() for p in stage.rglob("*.js")}
                 file = stage / filename
-                original = file.read_text()
                 self.assertTrue(apply_icons(stage))
                 if domain == "weather":
                     layout = (stage / "Panel.qml").read_text()
@@ -117,14 +107,26 @@ assert.equal(weatherKind("invalid"), "unknown");
                     self.assertEqual(path.read_bytes(), data)
                 relative = "../icons" if domain == "indicators" else "icons"
                 self.assertIn(f'import "{relative}" as CogitatorIcons', content)
-                command = ["qmllint", "-I", "/usr/share/omarchy/shell", str(file)]
-                result = subprocess.run(command, capture_output=True, timeout=15)
-                if result.returncode:
-                    file.write_text(original)
-                    baseline = subprocess.run(command, capture_output=True, timeout=15)
-                    file.write_text(content)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                     (baseline.returncode, baseline.stdout, baseline.stderr), domain)
+                compile_qml(file)
+
+    def test_indicator_package_matches_available_host_status_sources(self):
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work) / "indicators"
+            shutil.copytree(ROOT / "plugins/indicators", stage)
+            apply_icons(stage)
+            catalog = json.loads((stage / "manifest.json").read_text())
+            choices = {opt["value"] for opt in catalog["barWidget"]["schema"][0]["options"]}
+            host = Path("/usr/share/omarchy/shell/plugins/bar/indicators")
+            for name in ("PasswordlessLogin", "PasswordlessSudo", "RemoteSession"):
+                source = host / f"{name}.qml"
+                if source.is_file():
+                    self.assertIn(name, choices)
+                    self.assertEqual((stage / "indicators" / source.name).read_bytes(), source.read_bytes())
+            if not shutil.which("omarchy-voxtype-status") and shutil.which("voxtype"):
+                self.assertIn("voxtype status --follow", (stage / "indicators/Dictation.qml").read_text())
+            if '"--status"' in (host / "ScreenRecording.qml").read_text():
+                self.assertIn('["omarchy-capture-screenrecording", "--status"]',
+                              (stage / "indicators/ScreenRecording.qml").read_text())
 
     def test_drift_is_detected_instead_of_partial_icon_replacement(self):
         with tempfile.TemporaryDirectory() as work:

@@ -35,7 +35,7 @@ Item {
   // it intentionally tracks the foundational background, not a surface role.
   property color dimColor: Color.background
   property color foreground: Color.imagePicker.text
-  property color scrim: Color.imagePicker.scrim
+  property color scrim: Color.imagePicker.scrim ?? Color.menu.scrim
   property color selectedBorder: Color.imagePicker.selectedBorder
   property color unselectedBorder: Color.imagePicker.unselectedBorder
   property int expandedWidth: 768

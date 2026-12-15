@@ -26,6 +26,7 @@ export PATH="$work/bin:$PATH"
 export FIXTURE_CALL_LOG="$work/calls"
 export FIXTURE_HOME="$work/home"
 export HOME="$work/home"
+export XDG_STATE_HOME="$HOME/.local/state"
 : > "$FIXTURE_CALL_LOG"
 
 # shellcheck disable=SC1090
@@ -69,4 +70,13 @@ mkdir -p "$work/backup"
 printf '// backed up\n' > "$work/backup/Menu.qml"
 restore_menu_overlay "ghost.menu" "$work/backup" || { echo "missing clone must not fail" >&2; exit 1; }
 
+# Current stock decks have a Service but no separate NotificationCard.
+plugins_json '[{"id":"user.deck","clonedFrom":"omarchy.notifications"}]'
+deck=$(blendir user.deck)
+mkdir -p "$deck"
+echo original > "$deck/Service.qml"
+write_snapshot stock
+echo styled > "$deck/Service.qml"
+restore_herald user.deck "$(jq -r .heraldBackup "$SNAPSHOT")"
+[[ $(< "$deck/Service.qml") == original && ! -e $deck/components ]]
 printf 'Clone restore test passed.\n'

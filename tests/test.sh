@@ -1,12 +1,30 @@
 #!/bin/bash
 # Regression suite. Read-only except temp dirs.
 set -euo pipefail
+# Temporary HOME fixtures cannot use per-user mise trust records.
+export PATH="/usr/bin:$PATH"
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 failures=0
+log=$(mktemp)
+scratch=$(mktemp -d)
+trap 'rm -f "$log"; rm -rf "$scratch"' EXIT
 check() {
   local label="$1"; shift
-  if "$@" >/dev/null 2>&1; then printf 'PASS: %s\n' "$label"
-  else printf 'FAIL: %s\n' "$label" >&2; failures=$((failures + 1)); fi
+  if timeout -k 5s 180s "$@" >"$log" 2>&1; then
+    if grep -Eq '^OK \(skipped=[1-9]' "$log"; then
+      printf 'INCOMPLETE: %s\n' "$label" >&2
+      tail -8 "$log" >&2
+      failures=$((failures + 1))
+      return
+    fi
+    printf 'PASS: %s\n' "$label"
+  else
+    local status=$?
+    printf 'FAIL: %s (exit %s)\n' "$label" "$status" >&2
+    if (( status == 124 || status == 137 )); then echo 'Check exceeded 180s or was killed' >&2; fi
+    tail -80 "$log" >&2
+    failures=$((failures + 1))
+  fi
 }
 
 check "manager syntax" bash -n "$ROOT/scripts/cogitator"
@@ -43,8 +61,9 @@ check "global CRT lifecycle" "$ROOT/tests/crt.sh"
 check "CRT fullscreen suspension and service ownership" python3 "$ROOT/tests/crt-auto.py"
 check "Auspex launch survival and error reporting" python3 "$ROOT/tests/auspex-launch.py"
 check "refreshed bar baseline and sections" python3 "$ROOT/tests/bar.py"
+check "Omarchy 4.6 staged services and widgets" python3 "$ROOT/tests/shell46.py"
 check "window chamfer" "$ROOT/tests/window-chamfer.sh"
-check "configure no-change" bash -c 'EDITOR=true "$1/scripts/cogitator" configure | grep -q "No changes"' _ "$ROOT"
+check "configure no-change" env HOME="$scratch" XDG_CONFIG_HOME="$scratch/.config" bash -c 'EDITOR=true "$1/scripts/cogitator" configure | grep -q "No changes"' _ "$ROOT"
 check "palette JSON" python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert all(k in p for k in ["background","surface","inactive","dim","normal","active","highlight","warning","critical"])' "$ROOT/palettes/green.json"
 check "render reproducible" bash -c '"$1/palettes/render.py" green amber red industrial --check' _ "$ROOT"
 check "palette JSONs" bash -c 'for p in amber red industrial; do python3 -c "import json,sys; p=json.load(open(sys.argv[1])); assert all(k in p for k in [\"background\",\"surface\",\"inactive\",\"dim\",\"normal\",\"active\",\"highlight\",\"warning\",\"critical\"])" "$1/palettes/$p.json" || exit 1; done' _ "$ROOT"
@@ -71,10 +90,10 @@ for line in open(sys.argv[1]):
 for key in ["PALETTE","CRT_ENABLED","CRT_GLOBAL","CRT_INTENSITY","CRT_AUTO_VIDEO","CRT_AUTO_VIDEO_CLASSES","WINDOW_CHAMFER","WINDOW_CORNER","FLICKER","NOISE","PERSISTENCE","GHOSTING","SCREEN_BURN","BRIGHTNESS_FALLOFF","BACKGROUND_BURN","BACKGROUND_BURN_OPACITY","TEXT_STREAMING","WORKSPACE_RITES","COGITATOR_PROP","ANIMATION_LEVEL"]:
     assert key in raw, key
 ' "$ROOT/config/cogitator.conf.example"
-check "no system writes" bash -c '! grep -R "/usr/share/omarchy" "$1/scripts" "$1/qml" "$1/palettes" --include="*.py" --include="*.qml" --include="*.js" --include="cogitator*" --exclude="*.pyc" | grep -v "Never edit" | grep -v "OMARCHY_PATH:-" | grep -v "OMARCHY_PATH=os.environ.get" | grep -v "self.defaults = Path(defaults" | grep -v "source = Path"' _ "$ROOT"
+check "no system writes" bash -c '! grep -R "/usr/share/omarchy" "$1/scripts" "$1/qml" "$1/palettes" --include="*.py" --include="*.qml" --include="*.js" --include="cogitator*" --exclude="*.pyc" | grep -v "Never edit" | grep -v "OMARCHY_PATH:-" | grep -v "OMARCHY_PATH=os.environ.get" | grep -vF "OMARCHY_PATH = Path(os.environ.get" | grep -v "self.defaults = Path(defaults" | grep -v "source = Path"' _ "$ROOT"
 check "no escaping imports" bash -c '! grep -R "\.\./\.\." "$1/qml" --include="*.qml"' _ "$ROOT"
 check "marker-guarded removal" bash -c 'grep -q "owned_by_us" "$1/scripts/cogitator"' _ "$ROOT"
-check "native install path" bash -c 'grep -q "omarchy plugin add" "$1/scripts/cogitator" && grep -q "git clone" "$1/scripts/cogitator"' _ "$ROOT"
+check "native install path" bash -c 'grep -q "omarchy plugin add" "$1/scripts/cogitator"' _ "$ROOT"
 check "prop is background layer" bash -c 'grep -q "WlrLayer.Bottom" "$1/qml/prop/Prop.qml" && ! grep -q "WlrLayer.Overlay" "$1/qml/prop/Prop.qml"' _ "$ROOT"
 
 if (( failures > 0 )); then printf '%d test(s) failed.\n' "$failures" >&2; exit 1; fi

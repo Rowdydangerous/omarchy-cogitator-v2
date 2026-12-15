@@ -20,7 +20,7 @@
 # return immediately. Poll with `cogitator status`.
 set -euo pipefail
 
-readonly VERSION="0.3.0"
+readonly VERSION="0.4.0"
 readonly PLUGIN_ID="cogitator-rite"
 readonly THEME_SLUG="cogitator-green"
 readonly MARKER=".cogitator-v2-installed"
@@ -99,7 +99,7 @@ find_menu_clone() { find_clone "$MENU_SOURCE"; }
 write_snapshot() {
   local previous="$1" previous_bg
   # The CLI returns a display label; rollback needs the actual file path.
-  previous_bg=$(readlink -f "$STATE_HOME/omarchy/current/background" 2>/dev/null || true)
+  previous_bg=$(readlink -e "$STATE_HOME/omarchy/current/background" 2>/dev/null || true)
   mkdir -p "$STATE_DIR" "$BACKUP_ROOT"
   local backup=""
   if [[ -f $SHELL_JSON ]]; then
@@ -118,9 +118,10 @@ write_snapshot() {
     if [[ -d $plugdir && ! -f $plugdir/$HERALD_MARKER && ! -f $plugdir/.cogitator-suite.json ]]; then
       herald_backup="$BACKUP_ROOT/notifications-$(date +%Y%m%d-%H%M%S)"
       mkdir -p "$herald_backup"
-      cp -a -- "$plugdir/Service.qml" \
-        "$plugdir/components/NotificationCard.qml" \
-        "$herald_backup/"
+      cp -a -- "$plugdir/Service.qml" "$herald_backup/"
+      if [[ -f $plugdir/components/NotificationCard.qml ]]; then
+        cp -a -- "$plugdir/components/NotificationCard.qml" "$herald_backup/"
+      fi
     fi
   fi
   menu_clone=$(find_menu_clone)
@@ -286,21 +287,13 @@ ensure_crt_snippet() {
   local want="false"
   [[ $(conf_value CRT_GLOBAL true) == true ]] && want="true"
   [[ -f $HYPR_LUA ]] || { printf 'No looknfeel.lua; global CRT skipped.\n' >&2; return; }
-  if grep -qF -- "$CRT_BEGIN" "$HYPR_LUA"; then
-    [[ $want == true ]] || { remove_crt_snippet; return; }
-    # The frag file may have been re-rendered (e.g. intensity changed via
-    # hand-edit + apply); reload so Hyprland picks up the new values.
-    hyprctl reload >/dev/null
-    return
-  fi
-  [[ $want == true ]] || return 0
-  if grep -rh --exclude="*.bak.*" "screen_shader" "$HOME/.config/hypr/" 2>/dev/null | grep -v "cogitator-v2-crt" | grep -q "screen_shader"; then
+  [[ $want == true ]] || { remove_crt_snippet; return; }
+  if ! grep -qF -e "$CRT_BEGIN" -e "$CRT_END" "$HYPR_LUA" &&
+    grep -rh --exclude="*.bak.*" "screen_shader" "$HOME/.config/hypr/" 2>/dev/null | grep -v "cogitator-v2-crt" | grep "screen_shader" >/dev/null; then
     printf 'Foreign screen_shader found; leaving Hyprland config alone.\n' >&2
     return
   fi
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  cat >> "$HYPR_LUA" <<EOF
-
+  python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CRT_BEGIN" ensure >/dev/null <<EOF || return 1
 $CRT_BEGIN
 -- While engaged, every window passes through the Cogitator phosphor
 -- treatment. Managed by cogitator-v2; delete this block to opt out.
@@ -311,21 +304,24 @@ hl.config({
 })
 $CRT_END
 EOF
+  # Even an unchanged block may point at a newly rendered shader.
   hyprctl reload >/dev/null
 }
 
+remove_effect() {
+  local begin="$1" pending="$STATE_DIR/compositor-reload-pending" result=unchanged
+  if [[ -f $HYPR_LUA ]]; then
+    result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$begin" remove) || return 1
+  fi
+  [[ $result == changed || -e $pending ]] || return 0
+  mkdir -p "$STATE_DIR" || return 1
+  touch "$pending" || return 1
+  hyprctl reload >/dev/null || return 1
+  rm -f "$pending"
+}
+
 remove_crt_snippet() {
-  [[ -f $HYPR_LUA ]] || return 0
-  grep -qF -- "$CRT_BEGIN" "$HYPR_LUA" || return 0
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  awk -v begin="$CRT_BEGIN" -v end="$CRT_END" '
-    $0 == begin { skip=1; next }
-    $0 == end { skip=0; next }
-    !skip { print }
-  ' "$HYPR_LUA" > "$HYPR_LUA.tmp"
-  mv "$HYPR_LUA.tmp" "$HYPR_LUA"
-  hyprctl reload >/dev/null
-  printf 'Global CRT treatment removed; stock compositor config restored.\n'
+  remove_effect "$CRT_BEGIN"
 }
 
 # Idempotent: triangular window chamfers (rounding + power 1.0) while
@@ -337,31 +333,9 @@ ensure_window_chamfer() {
   [[ $corner =~ ^[0-9]+$ ]] || corner=14
   (( corner >= 0 && corner <= 40 )) || corner=14
   [[ -f $HYPR_LUA ]] || { printf 'No looknfeel.lua; window chamfer skipped.\n' >&2; return; }
-  if grep -qF -- "$CHAMFER_BEGIN" "$HYPR_LUA"; then
-    if [[ $want != true ]]; then
-      remove_window_chamfer
-      return
-    fi
-    # Update only our existing cut depth; avoid rewriting identical geometry.
-    awk -v begin="$CHAMFER_BEGIN" -v end="$CHAMFER_END" -v corner="$corner" '
-      $0 == begin { managed=1 }
-      managed && /rounding = [0-9]+/ { sub(/rounding = [0-9]+/, "rounding = " corner) }
-      { print }
-      $0 == end { managed=0 }
-    ' "$HYPR_LUA" > "$HYPR_LUA.tmp"
-    if cmp -s "$HYPR_LUA" "$HYPR_LUA.tmp"; then
-      rm -f "$HYPR_LUA.tmp"
-    else
-      cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-      mv "$HYPR_LUA.tmp" "$HYPR_LUA"
-      hyprctl reload >/dev/null
-    fi
-    return
-  fi
-  [[ $want == true ]] || return 0
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  cat >> "$HYPR_LUA" <<EOF
-
+  [[ $want == true ]] || { remove_window_chamfer; return; }
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$HYPR_LUA" "$CHAMFER_BEGIN" ensure <<EOF
 $CHAMFER_BEGIN
 -- Triangular window cuts while engaged (rounding + power 1.0 = chamfered
 -- corners; Hyprland exposes no per-corner setting). Managed by
@@ -374,21 +348,13 @@ hl.config({
 })
 $CHAMFER_END
 EOF
+  ) || return 1
+  [[ $result == changed ]] || return 0
   hyprctl reload >/dev/null
 }
 
 remove_window_chamfer() {
-  [[ -f $HYPR_LUA ]] || return 0
-  grep -qF -- "$CHAMFER_BEGIN" "$HYPR_LUA" || return 0
-  cp -a -- "$HYPR_LUA" "$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
-  awk -v begin="$CHAMFER_BEGIN" -v end="$CHAMFER_END" '
-    $0 == begin { skip=1; next }
-    $0 == end { skip=0; next }
-    !skip { print }
-  ' "$HYPR_LUA" > "$HYPR_LUA.tmp"
-  mv "$HYPR_LUA.tmp" "$HYPR_LUA"
-  hyprctl reload >/dev/null
-  printf 'Window chamfer removed; stock corners restored.\n'
+  remove_effect "$CHAMFER_BEGIN"
 }
 
 prepare_config() {
@@ -403,28 +369,8 @@ prepare_config() {
 
 install_keybinding() {
   [[ -f $BINDINGS_FILE ]] || fail "no Hyprland bindings file at $BINDINGS_FILE"
-  if grep -qF -- "$BIND_BEGIN" "$BINDINGS_FILE"; then
-    # Upgrade the owned block without replacing surrounding user bindings.
-    if ! grep -qF 'Cogitator applications' "$BINDINGS_FILE"; then
-      cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-      python3 - "$BINDINGS_FILE" "$BIND_END" "$CONFIG_DIR/cogitator-menu apps" <<'PY'
-import json
-from pathlib import Path
-import sys
-path, end, command = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-raw = path.read_text()
-if raw.count(end) != 1:
-    raise SystemExit("Ambiguous managed keybinding block; preserved")
-binding = 'o.rebind("SUPER + ALT + SPACE", "Cogitator applications", ' + json.dumps(command) + ')\n'
-path.write_text(raw.replace(end, binding + end, 1))
-PY
-    fi
-    printf 'Cogitator SUPER+SPACE route already installed.\n'
-    return
-  fi
-  cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-  cat >> "$BINDINGS_FILE" <<EOF
-
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$BINDINGS_FILE" "$BIND_BEGIN" ensure <<EOF
 $BIND_BEGIN
 -- While engaged, SUPER+SPACE toggles the Application Cogitator; otherwise
 -- it falls through to the stock Omarchy menu. Managed by cogitator-v2;
@@ -434,19 +380,19 @@ o.bind("SUPER + SPACE", "Cogitator menu", "$CONFIG_DIR/cogitator-menu")
 o.rebind("SUPER + ALT + SPACE", "Cogitator applications", "$CONFIG_DIR/cogitator-menu apps")
 $BIND_END
 EOF
+  ) || return 1
+  if [[ $result == unchanged ]]; then
+    printf 'Cogitator SUPER+SPACE route already installed.\n'
+    return
+  fi
   printf 'SUPER+SPACE now routes via cogitator-menu (backup of bindings saved).\n'
 }
 
 remove_keybinding() {
   [[ -f $BINDINGS_FILE ]] || return 0
-  grep -qF -- "$BIND_BEGIN" "$BINDINGS_FILE" || return 0
-  cp -a -- "$BINDINGS_FILE" "$BINDINGS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-  awk -v begin="$BIND_BEGIN" -v end="$BIND_END" '
-    $0 == begin { skip=1; next }
-    $0 == end { skip=0; next }
-    !skip { print }
-  ' "$BINDINGS_FILE" > "$BINDINGS_FILE.tmp"
-  mv "$BINDINGS_FILE.tmp" "$BINDINGS_FILE"
+  local result
+  result=$(python3 "$SOURCE_DIR/scripts/managed-block.py" "$BINDINGS_FILE" "$BIND_BEGIN" remove) || return 1
+  [[ $result == changed ]] || return 0
   printf 'Cogitator SUPER+SPACE route removed; stock binding restored.\n'
 }
 
@@ -555,7 +501,9 @@ restore_herald() {
       return 0
     fi
     cp -a -- "$backup/Service.qml" "$clone_dir/Service.qml"
-    cp -a -- "$backup/NotificationCard.qml" "$clone_dir/components/NotificationCard.qml"
+    if [[ -f $backup/NotificationCard.qml ]]; then
+      cp -a -- "$backup/NotificationCard.qml" "$clone_dir/components/NotificationCard.qml"
+    fi
     rm -f "$clone_dir/$HERALD_MARKER"
   else
     # We created the clone: remove it when provably ours (receipt or
@@ -594,9 +542,7 @@ _unit_enable() {
     omarchy plugin add "$REPO_URL" --yes
   fi
   stamp_owned_install "$HOME/.config/omarchy/plugins/$PLUGIN_ID"
-  rm -rf "$HOME/.config/omarchy/themes/$THEME_SLUG"
-  git clone -- "$REPO_URL" "$HOME/.config/omarchy/themes/$THEME_SLUG"
-  printf '%s\n' "$VERSION" > "$HOME/.config/omarchy/themes/$THEME_SLUG/$MARKER"
+  python3 "$SOURCE_DIR/scripts/theme-install.py" install green "$VERSION"
   local selected_palette
   selected_palette=$(conf_value PALETTE green)
   if [[ $selected_palette == green ]]; then
@@ -631,7 +577,7 @@ _unit_disable() {
   fi
   if ! $suite_restore; then
     if [[ -f $plugin_dst/$MARKER ]]; then
-      omarchy plugin disable "$PLUGIN_ID" || true
+      omarchy plugin disable "$PLUGIN_ID"
     else
       echo "Plugin install not ours; leaving files, only restoring theme selection." >&2
     fi
@@ -639,10 +585,10 @@ _unit_disable() {
   if $suite_restore; then
     python3 "$SOURCE_DIR/scripts/cogitator-suite.py" disable
   fi
-  remove_crt_snippet || true
-  remove_window_chamfer || true
+  remove_crt_snippet
+  remove_window_chamfer
   omarchy theme set "$previous"
-  if [[ -n $previous_bg ]]; then set_background_if_changed "$previous_bg" || true; fi
+  if [[ -n $previous_bg ]]; then set_background_if_changed "$previous_bg"; fi
   omarchy restart shell
   if $suite_restore; then
     python3 "$SOURCE_DIR/scripts/cogitator-suite.py" finish
@@ -670,7 +616,10 @@ cmd_status() {
 
 cmd_enable() {
   local current
-  current=$(current_theme)
+  if [[ ! -f $SNAPSHOT ]]; then
+    current=$(omarchy theme current) || fail "cannot determine the theme to restore"
+    [[ $current =~ [^[:space:]] && $current != *$'\n'* ]] || fail "invalid theme to restore"
+  fi
   [[ -d $SOURCE_DIR/.git ]] || fail "repo is not a git checkout; native install needs one"
   cmd_install
   if [[ -f $SNAPSHOT ]]; then
@@ -758,34 +707,25 @@ cmd_palette() {
     *) fail "usage: cogitator palette <green|amber|red|industrial|custom>" ;;
   esac
   [[ -f $SNAPSHOT ]] || fail "engage first: cogitator enable"
-  local slug="cogitator-$name" src="$SOURCE_DIR/themes/cogitator-$name"
-  if [[ $name == green ]]; then
-    src="$SOURCE_DIR"
-  elif [[ $name == custom ]]; then
-    local hex
+  local slug="cogitator-$name" hex=""
+  if [[ $name == custom ]]; then
     hex=$(conf_value CUSTOM_PHOSPHOR "")
     [[ -n $hex ]] || fail "set CUSTOM_PHOSPHOR (e.g. \"#7CFF6B\") in $CONF_FILE first"
-    python3 "$SOURCE_DIR/palettes/render.py" custom --phosphor "$hex" || fail "custom render failed"
-  else
-    [[ -d $src ]] || fail "palette theme missing from repo; render first"
   fi
-  set_conf PALETTE "$name"
+  python3 "$SOURCE_DIR/scripts/palette-background.py" remember
+  python3 "$SOURCE_DIR/scripts/theme-install.py" install "$name" "$VERSION" "$hex"
+  if [[ $(conf_value PALETTE green) != "$name" ]]; then set_conf PALETTE "$name"; fi
   prepare_config
   queue_transition bash -c '
     set -euo pipefail
-    slug="$1"; src="$2"; project="$3"; dst="$HOME/.config/omarchy/themes/$slug"
-    python3 "$project/scripts/palette-background.py" remember
-    rm -rf "$dst"
-    mkdir -p "$dst"
-    if [[ "$src" == */themes/* ]]; then cp -a "$src/." "$dst/"; else cp -a "$src/colors.toml" "$src/shell.toml" "$src/icons.theme" "$src/backgrounds" "$dst/"; fi
-    printf "%s\n" "0.3.0" > "$dst/.cogitator-v2-installed"
-    omarchy theme set "$slug"
+    slug="$1"; project="$2"; dst="$HOME/.config/omarchy/themes/$slug"
     default_bg=$(python3 "$project/scripts/palette-background.py" select "${slug#cogitator-}" "$dst")
+    omarchy theme set "$slug"
     current_bg=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null || true)
     if [[ ! -f $current_bg ]] || ! cmp -s "$current_bg" "$default_bg"; then
       omarchy theme bg set "$default_bg"
     fi
-  ' _ "$slug" "$src" "$SOURCE_DIR"
+  ' _ "$slug" "$SOURCE_DIR"
   printf 'Palette %s queued. Shell surfaces follow the theme file live.\n' "$name"
 }
 
@@ -862,24 +802,16 @@ cmd_uninstall() {
   elif [[ -e $PLUGIN_DST ]]; then
     fail "plugin dir exists but is not ours; remove it manually"
   fi
-  if owned_by_us "$THEME_DST"; then
-    omarchy theme remove "$THEME_SLUG"
-  elif [[ -e $THEME_DST ]]; then
-    fail "theme dir exists but is not ours; remove it manually"
-  fi
   local extra
-  for extra in "$HOME/.config/omarchy/themes"/cogitator-*/; do
-    [[ -d $extra ]] || continue
-    if [[ -f ${extra%/}/$MARKER ]]; then
-      omarchy theme remove "$(basename "${extra%/}")"
-    fi
+  for extra in green amber red industrial custom; do
+    python3 "$SOURCE_DIR/scripts/theme-install.py" uninstall "$extra" "$VERSION"
   done
   if [[ -L $HOME/.local/bin/cogitator && $(readlink "$HOME/.local/bin/cogitator") == "$SOURCE_DIR/scripts/cogitator" ]]; then
     rm -f "$HOME/.local/bin/cogitator"
   fi
   remove_crt_auto_service
-  remove_crt_snippet || true
-  remove_window_chamfer || true
+  remove_crt_snippet
+  remove_window_chamfer
   remove_keybinding
   if [[ ${1:-} == --purge ]]; then
     rm -rf "$CONFIG_DIR" "$STATE_DIR"

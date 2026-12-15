@@ -3,6 +3,7 @@
 import argparse
 import base64
 import copy
+import fcntl
 import hashlib
 import json
 import math
@@ -264,38 +265,69 @@ def status():
 
 
 def queue(action, payload=None):
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "control.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("A transition is already in progress") from None
+        return queue_locked(action, payload)
+
+
+def prepare_save(payload):
+    raw = CONF.read_text()
+    if payload.get("revision") != revision(raw):
+        raise RuntimeError("Settings changed outside this panel. Revert to reload before applying.")
+    values = payload["values"]
+    changed = payload.get("changed", list(values))
+    if not isinstance(changed, list) or any(key not in values for key in changed):
+        raise ValueError("Invalid changed-settings list")
+    changes = {key: values[key] for key in changed}
+    if "PALETTE" in changes or "CUSTOM_PHOSPHOR" in changes:
+        before = settings(raw)
+        for key in ("PALETTE", "CUSTOM_PHOSPHOR"):
+            changes.setdefault(key, before[key])
+    validated = validate(changes)
+    return raw, {key: validated[key] for key in changed}
+
+
+def save_settings(raw, changes):
+    backup = STATE / "backups" / f"settings-{time.time_ns()}.conf"
+    atomic_write(backup, raw.encode())
+    atomic_write(CONF, write_settings(raw, changes).encode(), CONF.stat().st_mode & 0o777)
+
+
+def queue_locked(action, payload):
     current = status()
     if current["busy"]:
         raise RuntimeError("A transition is already in progress")
     if payload is not None:
-        raw = CONF.read_text()
-        if payload.get("revision") != revision(raw):
-            raise RuntimeError("Settings changed outside this panel. Revert to reload before applying.")
-        values = validate(payload["values"])
-        before = settings(raw)
-        changed = payload.get("changed", list(values))
-        if not isinstance(changed, list) or any(key not in values for key in changed):
-            raise ValueError("Invalid changed-settings list")
-        backup = STATE / "backups" / f"settings-{time.time_ns()}.conf"
-        atomic_write(backup, raw.encode())
-        atomic_write(CONF, write_settings(raw, {key: values[key] for key in changed}).encode(), CONF.stat().st_mode & 0o777)
+        raw, changes = prepare_save(payload)
         if not current["engaged"]:
+            save_settings(raw, changes)
             atomic_write(OPERATION, json_bytes({"phase": "completed", "action": "save", "message": "Settings saved for the next engagement"}))
             return {"ok": True, "message": "Settings saved for the next engagement"}
-        payload = {"paletteChanged": ("PALETTE" in changed and before["PALETTE"] != values["PALETTE"]) or
-                   (values["PALETTE"] == "custom" and "CUSTOM_PHOSPHOR" in changed and before["CUSTOM_PHOSPHOR"] != values["CUSTOM_PHOSPHOR"]),
-                   "changed": changed}
+        # Commit only after systemd accepts the transition.
+        before = settings(raw)
+        after = before | changes
+        payload = {"revision": payload["revision"], "values": changes, "changed": list(changes),
+                   "paletteChanged": before["PALETTE"] != after["PALETTE"] or
+                   (after["PALETTE"] == "custom" and before["CUSTOM_PHOSPHOR"] != after["CUSTOM_PHOSPHOR"])}
     else:
         payload = {}
     operation = {"phase": "queued", "action": action, "started": time.time(), "message": "Rite queued"}
     atomic_write(OPERATION, json_bytes(operation))
-    result = subprocess.run(["systemd-run", "--user", "--collect", "--unit=cogitator-v2-transition",
-                             "python3", str(ROOT / "scripts/control-backend.py"), "worker", action, json.dumps(payload)],
-                            capture_output=True, text=True)
-    if result.returncode:
-        operation.update(phase="failed", message=result.stderr.strip())
+    try:
+        result = subprocess.run(["systemd-run", "--user", "--collect", "--expand-environment=no",
+                                 "--unit=cogitator-v2-transition",
+                                 "python3", str(ROOT / "scripts/control-backend.py"), "worker", action, json.dumps(payload)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or "Could not queue transition")
+    except (OSError, RuntimeError) as error:
+        operation.update(phase="failed", message=str(error))
         atomic_write(OPERATION, json_bytes(operation))
-        raise RuntimeError(operation["message"])
+        raise
     return {"ok": True, "message": "Transition queued"}
 
 
@@ -304,10 +336,13 @@ def worker(action, payload):
     atomic_write(OPERATION, json_bytes(operation))
     env = dict(os.environ, COGITATOR_FOREGROUND="1")
     try:
-        if action == "apply" and payload.get("paletteChanged"):
-            subprocess.run([str(ROOT / "scripts/cogitator"), "palette", settings(CONF.read_text())["PALETTE"]], env=env, check=True)
         command = [str(ROOT / "scripts/cogitator"), action]
         if action == "apply":
+            # Older installed controllers already committed before dispatch.
+            if "values" in payload:
+                save_settings(*prepare_save(payload))
+            if payload.get("paletteChanged"):
+                subprocess.run([str(ROOT / "scripts/cogitator"), "palette", settings(CONF.read_text())["PALETTE"]], env=env, check=True)
             command = [str(ROOT / "scripts/cogitator"), "settings-apply"] + payload.get("changed", [])
         elif action == "update":
             command = ["python3", str(ROOT / "scripts/update-source.py")]

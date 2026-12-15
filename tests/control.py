@@ -9,7 +9,9 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +94,117 @@ class SettingsTests(unittest.TestCase):
                 self.assertIn('TEXT_STREAMING=false', conf.read_text())
                 with self.assertRaises(RuntimeError):
                     API["queue"]("apply", payload)
+
+
+class TransitionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        with patch.dict(os.environ, XDG_CONFIG_HOME=temporary.name + "/config", XDG_STATE_HOME=temporary.name + "/state"):
+            self.api = runpy.run_path(str(ROOT / "scripts/control-backend.py"))
+        self.api["STATE"].mkdir(parents=True)
+        self.conf = self.api["CONF"]
+        self.conf.parent.mkdir(parents=True)
+        self.raw = '# Operator notes\nOTHER="keep"\nPALETTE="green"\n'
+        self.conf.write_text(self.raw)
+        self.payload = {"revision": self.api["revision"](self.raw),
+                        "values": {"PALETTE": "red"}, "changed": ["PALETTE"]}
+        self.commands = []
+        commands = patch("subprocess.run", side_effect=self.run_command)
+        self.addCleanup(commands.stop)
+        commands.start()
+
+    def run_command(self, command, **kwargs):
+        if command[0] != "systemctl":
+            self.commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def test_rejected_launch_keeps_settings_and_allows_same_draft_retry(self):
+        (self.api["STATE"] / "snapshot.json").touch()
+
+        def reject(command, **kwargs):
+            if command[0] == "systemd-run":
+                return subprocess.CompletedProcess(command, 1, "", "launch refused")
+            return self.run_command(command, **kwargs)
+
+        with patch("subprocess.run", side_effect=reject):
+            with self.assertRaisesRegex(RuntimeError, "launch refused"):
+                self.api["queue"]("apply", self.payload)
+        self.assertEqual(self.conf.read_text(), self.raw)
+        self.assertEqual(self.api["status"]()["operation"]["phase"], "failed")
+        self.assertTrue(self.api["queue"]("apply", self.payload)["ok"])
+        command, = self.commands
+        self.api["worker"](command[-2], json.loads(command[-1]))
+        self.assertEqual(self.conf.read_text(), '# Operator notes\nOTHER="keep"\nPALETTE="red"\n')
+        self.assertEqual([cmd[1:] for cmd in self.commands[1:]],
+                         [["palette", "red"], ["settings-apply", "PALETTE"]])
+        self.assertEqual(self.api["status"]()["operation"]["phase"], "completed")
+
+    def test_delayed_worker_refuses_external_edit_and_recovers_after_reload(self):
+        (self.api["STATE"] / "snapshot.json").touch()
+        self.api["queue"]("apply", self.payload)
+        command, = self.commands
+        edited = self.raw + "# newer edit\n"
+        self.conf.write_text(edited)
+        with self.assertRaisesRegex(RuntimeError, "Settings changed"):
+            self.api["worker"](command[-2], json.loads(command[-1]))
+        self.assertEqual(self.conf.read_text(), edited)
+        self.assertEqual(len(self.commands), 1)
+        status = self.api["status"]()
+        self.assertEqual(status["operation"]["phase"], "failed")
+        self.payload["revision"] = status["revision"]
+        self.api["queue"]("apply", self.payload)
+        retry = self.commands[-1]
+        self.api["worker"](retry[-2], json.loads(retry[-1]))
+        self.assertEqual(self.conf.read_text(), edited.replace('"green"', '"red"'))
+        backup, = (self.api["STATE"] / "backups").glob("settings-*.conf")
+        self.assertEqual(backup.read_text(), edited)
+
+    def test_select_existing_custom_color_without_rewriting_it(self):
+        (self.api["STATE"] / "snapshot.json").touch()
+        raw = self.raw + 'CUSTOM_PHOSPHOR="#abc" # keep\n'
+        self.conf.write_text(raw)
+        self.api["queue"]("apply", {"revision": self.api["revision"](raw),
+                                    "values": {"PALETTE": "custom", "CUSTOM_PHOSPHOR": "#abc"},
+                                    "changed": ["PALETTE"]})
+        command, = self.commands
+        self.api["worker"](command[-2], json.loads(command[-1]))
+        self.assertEqual(self.conf.read_text(), raw.replace('"green"', '"custom"'))
+
+    def test_missing_launcher_reports_failure_immediately(self):
+        def missing(command, **kwargs):
+            if command[0] == "systemd-run":
+                raise FileNotFoundError("systemd-run unavailable")
+            return self.run_command(command, **kwargs)
+
+        with patch("subprocess.run", side_effect=missing):
+            with self.assertRaisesRegex((RuntimeError, OSError), "systemd-run unavailable"):
+                self.api["queue"]("enable")
+        status = self.api["status"]()
+        self.assertFalse(status["busy"])
+        self.assertEqual(status["operation"]["phase"], "failed")
+        self.assertIn("systemd-run unavailable", status["operation"]["message"])
+
+    def test_overlapping_requests_only_launch_one_transition(self):
+        checking, release = threading.Event(), threading.Event()
+
+        def run(command, **kwargs):
+            if command[0] == "systemctl" and not checking.is_set():
+                checking.set()
+                self.assertTrue(release.wait(5))
+            return self.run_command(command, **kwargs)
+
+        with patch("subprocess.run", side_effect=run), ThreadPoolExecutor(1) as pool:
+            first = pool.submit(self.api["queue"], "enable")
+            try:
+                self.assertTrue(checking.wait(5))
+                with self.assertRaisesRegex(RuntimeError, "already in progress"):
+                    self.api["queue"]("apply", self.payload)
+            finally:
+                release.set()
+            self.assertTrue(first.result()["ok"])
+        self.assertEqual(self.conf.read_text(), self.raw)
+        self.assertEqual(len(self.commands), 1)
 
 
 class PlacementTests(unittest.TestCase):

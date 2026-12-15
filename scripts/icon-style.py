@@ -1,16 +1,56 @@
 #!/usr/bin/env python3
 """Package native industrial icons; preserve stock device/action models."""
 import json
+import os
 from pathlib import Path
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
+OMARCHY_PATH = Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy"))
 
 
 def replace_once(raw, old, new):
     if raw.count(old) != 1:
         raise RuntimeError("Icon overlay anchor drift: " + old[:80])
     return raw.replace(old, new, 1)
+
+
+def host_indicators(stage, manifest):
+    """Use the installed shell's own active-only warnings, including its actions."""
+    bar = OMARCHY_PATH / "shell/plugins/bar"
+    catalog = bar / "widgets/Indicators.manifest.json"
+    if not catalog.is_file():
+        return
+    stock = json.loads(catalog.read_text())
+    options = next(field["options"] for field in stock["barWidget"]["schema"] if field["key"] == "items")
+    alerts = []
+    for option in options:
+        name = option["value"]
+        if name not in ("PasswordlessLogin", "PasswordlessSudo", "RemoteSession"):
+            continue
+        source = bar / "indicators" / f"{name}.qml"
+        if not source.is_file() or "revealWhenInactive: false" not in source.read_text():
+            continue
+        shutil.copy2(source, stage / "indicators" / source.name)
+        alerts.append(option)
+    if alerts:
+        field = next(field for field in manifest["barWidget"]["schema"] if field["key"] == "items")
+        field["options"] = alerts + field["options"]
+        (stage / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        widget = stage / "Indicators.qml"
+        defaults = json.dumps([option["value"] for option in field["options"]])
+        widget.write_text(replace_once(widget.read_text(),
+            '[ "Dictation", "ScreenRecording", "Reminder", "NightLight", "Dnd", "StayAwake" ]', defaults))
+    recording = bar / "indicators/ScreenRecording.qml"
+    command = '["omarchy-capture-screenrecording", "--status"]'
+    if recording.is_file() and command in recording.read_text():
+        target = stage / "indicators/ScreenRecording.qml"
+        native = recording.read_text()
+        if "PwNodePeakMonitor {" in native and "recordedMicrophone" in native:
+            # The custom icon hides BarIconButton's font glyph (width zero).
+            target.write_text(native.replace("root.glyphPaintedWidth", "(root.componentPaintedWidth || root.iconSize)"))
+        else:
+            target.write_text(replace_once(target.read_text(), '["pgrep", "--quiet", "-f", "^gpu-screen-recorder"]', command))
 
 
 def apply_icons(stage, root=ROOT):
@@ -203,8 +243,9 @@ def apply_icons(stage, root=ROOT):
     relative = "../icons" if domain == "indicators" else "icons"
     file.write_text(f'import "{relative}" as CogitatorIcons\n' + raw)
     if domain == "indicators":
+        host_indicators(stage, manifest)
         for indicator in (stage / "indicators").glob("*.qml"):
-            if indicator.name == "Dnd.qml":
+            if indicator.name in ("Dnd.qml", "PasswordlessLogin.qml", "PasswordlessSudo.qml", "RemoteSession.qml"):
                 continue
             source = indicator.read_text()
             if "BarIndicator {" not in source:
@@ -227,7 +268,7 @@ def apply_icons(stage, root=ROOT):
         restartDictationStatus.restart()
       }
     }
-    command: ["bash", "-c", "omarchy-voxtype-status"]''')
+    command: ["bash", "-c", "if command -v omarchy-voxtype-status >/dev/null; then exec omarchy-voxtype-status; elif command -v voxtype >/dev/null; then exec voxtype status --follow --format json; fi"]''')
                 source = replace_once(source, '    root.bar.run("omarchy-voxtype-config")', '''    if (!dictationConfig.running) dictationConfig.running = true''')
                 # Insert children before the root's closing brace. The stock
                 # config helper also restarts the entire shell on exit; use

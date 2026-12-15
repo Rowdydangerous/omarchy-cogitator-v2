@@ -11,7 +11,23 @@ omarchy plugin clone omarchy.notifications
 #    replaces the built-in automatically)
 ```
 
-## What the clone changes (and only this)
+## Supported notification layouts
+
+`scripts/apply-notification-overlay.py` recognizes two layouts. Both put
+notifications at the horizontal center, about 22% down the screen.
+
+**Current stock (`Toast.qml` deck):** Only `Service.qml` changes. The
+narrow layer surface is centered and the clipper gets symmetric insets.
+The input mask stays on the deck. The adjusted vertical spacing reserves
+room for severity tabs, and keyboard reachability uses the new top offset.
+Each stock `Toast` gets a palette-colored outline and a severity tab;
+`Toast.qml` still owns the content, actions, and timers. No legacy card
+or `components/` directory is needed.
+The 4.5 fixed-width and 4.6 variable-width decks have separate checks.
+For 4.6 the deck stays centered while each toast keeps its own measured
+width and right-relative coordinates for pointer and keyboard interaction.
+
+**Vendored service (`popupColumn`):**
 
 * `components/NotificationCard.qml` — rewritten as the Cogitator herald:
   corner-bracket framing, chamfered bottom-right corner (Shape path),
@@ -21,15 +37,17 @@ omarchy plugin clone omarchy.notifications
   props/signals contract as stock, so daemon, history, timeouts, DND,
   and actions are untouched. Colors come from `Color.notifications.*`
   tokens, so every palette flows through automatically.
-* `Service.qml` popup column — three lines: top-right stack becomes a
+* `Service.qml` popup column — the top-right stack becomes a
   horizontally-centered column at ~22% screen height; card delegates
   center instead of right-aligning. Mask stays on the column (non-modal).
 
 ## Managed overlay: herald applies while engaged, prior state on disable
 
-The herald lives in this repo under `overlays/notifications/` (the card)
-plus `scripts/apply-notification-overlay.py` (the three-line centering
-patch, applied to the clone's Service.qml with drift detection).
+The suite stages the vendored service and installs the card from
+`overlays/notifications/`. To check both layouts without changing a live
+clone, run `bash tests/notifications-overlay.sh`. It uses disposable copies
+of the vendored and installed plugins, and runs bounded Qt 6 lint checks
+when available.
 
 * `cogitator enable` snapshots notification state first: if a clone
   already exists, its Service.qml + card are backed up; if none exists,

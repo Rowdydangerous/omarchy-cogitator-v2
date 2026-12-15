@@ -62,11 +62,17 @@ console.log("Refreshed bar section and widget identity checks pass");
         self.assertIn('root.layoutWidgets.sections.centerEnd', source)
 
     @unittest.skipUnless(shutil.which("quickshell") and shutil.which("sway"), "requires Quickshell and Sway")
-    def test_real_bar_mounts_widgets_in_new_sections(self):
+    def test_real_bar_sections_and_palette_switch_during_contrast_lookup(self):
         wayland = runpy.run_path(str(ROOT / "tests/wayland-fixture.py"))["headless_wayland"]
         with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
             work = Path(directory)
             shutil.copytree(ROOT / "plugins/bar", work / "bar")
+            shutil.copytree(ROOT / "plugins/indicators", work / "indicators")
+            for script, function in (("frame-style", "apply_frames"), ("voice-style", "apply_voice"),
+                                     ("menu-style", "apply_menu"), ("icon-style", "apply_icons")):
+                apply = runpy.run_path(str(ROOT / "scripts" / (script + ".py")))[function]
+                for folder in ("bar", "indicators"):
+                    apply(work / folder)
             for name in ("Commons", "Ui"):
                 (work / name).symlink_to(Path("/usr/share/omarchy/shell") / name, target_is_directory=True)
             # Util.execDetached uses bash -lc. Block that route entirely; only
@@ -80,12 +86,38 @@ if len(sys.argv) > 1 and sys.argv[1] == "-c":
     os.execv("/usr/bin/bash", ["bash", *sys.argv[1:]])
 ''')
             bash.chmod(0o755)
+            picker = bin_dir / "omarchy-bar-text-color"
+            picker.write_text('''#!/usr/bin/python3
+import os, sys, time
+text, contrast = sys.argv[3:5]
+with open(os.path.join(os.environ["HOME"], "samples"), "a") as log:
+    print(text, file=log)
+if text == "#4fd06a":
+    time.sleep(0.65)  # A palette switch arrives while the old wallpaper is sampled.
+if text == "#e03a30":
+    raise SystemExit(1)
+print(contrast if text == "#e8dcc0" else text)
+''')
+            picker.chmod(0o755)
             (work / ".local/state/omarchy/toggles").mkdir(parents=True)
             file = work / "shell.qml"
             file.write_text(r'''import QtQuick
 import Quickshell
 import "bar" as Bar
+import "indicators" as Indicators
 ShellRoot {
+  QtObject {
+    id: host
+    property bool stayAwake: true
+    function pluginShellForBarEntry(key, name) { return entry }
+    function firstPartyServiceFor(id) { return id === "omarchy.idle" ? host : null }
+  }
+  QtObject {
+    id: entry
+    property string pluginId: "fixture.begin"
+    function firstPartyServiceFor(id) { return null }
+  }
+  Component { id: indicators; Indicators.Indicators {} }
   Component {
     id: widget
     Item {
@@ -99,7 +131,7 @@ ShellRoot {
   QtObject {
     id: registry
     property var widgets: ({
-      "fixture.begin": {component: widget}, "fixture.clock": {component: widget},
+      "fixture.begin": {component: indicators}, "fixture.clock": {component: widget},
       "fixture.end": {component: widget}
     })
     property int revision: 0
@@ -107,9 +139,10 @@ ShellRoot {
   }
   Bar.Bar {
     id: bar
+    shell: host
     barWidgetRegistry: registry
     barConfig: ({position: "top", background: "opaque", layout: {
-      left: [], centerBegin: [{id: "fixture.begin", custom: 1}],
+      left: [], centerBegin: [{id: "fixture.begin", items: ["StayAwake"]}],
       center: [{id: "fixture.clock"}], centerEnd: [{id: "fixture.end", custom: 2}], right: []
     }})
   }
@@ -125,10 +158,50 @@ ShellRoot {
         console.error("BAD_BAR_SLOTS " + JSON.stringify(regions)); Qt.exit(1); return;
       }
       var end = slots.filter(function(slot) { return slot.region === "centerEnd"; })[0];
+      var sigils = slots.find(s => s.region === "centerBegin").activeItem;
+      if (JSON.stringify(sigils.activeIndicatorIds) !== '["StayAwake"]' || sigils.implicitWidth <= 0) {
+        console.error("NO_STAY_AWAKE"); Qt.exit(1); return;
+      }
+      host.stayAwake = false;
+      bar.centerSectionRevealHeld = true;
+      if (!sigils.revealInactiveIndicators || sigils.activeIndicatorIds.length) {
+        console.error("NO_INDICATOR_PEEK"); Qt.exit(1); return;
+      }
+      host.stayAwake = true;
+      bar.centerSectionRevealHeld = false;
       if (end.activeItem.settings.custom !== 2 || typeof end.activeItem.bar.barSize !== "number") {
         console.error("BAD_BAR_FACADE"); Qt.exit(1); return;
       }
-      console.log("BAR_WINDOW_OK"); Qt.quit();
+      stop();
+      bar.themeForeground = "#4fd06a";
+      bar.setRequestedTransparency(true);
+      switchPalette.start();
+    }
+  }
+  Timer {
+    id: switchPalette; interval: 300
+    onTriggered: {
+      bar.themeForeground = "#e8a33d";
+      verifyColor.start();
+    }
+  }
+  Timer {
+    id: verifyColor; interval: 1200; repeat: true
+    property int step: 0
+    onTriggered: {
+      var expected = ["#e8a33d", "#e03a30", "#0b0b09", "#e8dcc0"][step];
+      var slot = bar.moduleSlots.filter(function(s) { return s.region === "centerEnd"; })[0];
+      if (String(slot.activeItem.bar.barForeground) !== expected || bar.transparent !== (step < 3)) {
+        console.error("BAR_COLOR expected " + expected + " got " + bar.barForeground);
+        Qt.exit(1); return;
+      }
+      if (step === 0) bar.themeForeground = "#e03a30";
+      if (step === 1) {
+        bar.themeContrastForeground = "#0b0b09";
+        bar.themeForeground = "#e8dcc0";
+      }
+      if (step === 2) bar.setRequestedTransparency(false);
+      if (++step === 4) { console.log("BAR_WINDOW_OK"); Qt.quit(); }
     }
   }
 }
@@ -142,7 +215,10 @@ ShellRoot {
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("BAR_WINDOW_OK", output)
-            for error in ("TypeError", "ReferenceError", "Binding loop", "Unable to assign"):
+            samples = (work / "samples").read_text().splitlines()
+            self.assertEqual(list(dict.fromkeys(samples)), ["#4fd06a", "#e8a33d", "#e03a30", "#e8dcc0"])
+            for error in ("TypeError", "ReferenceError", "Binding loop", "Unable to assign",
+                          "Cannot assign", "Indicator loader error"):
                 self.assertNotIn(error, output)
 
 

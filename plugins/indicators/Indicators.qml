@@ -15,7 +15,8 @@ BarWidget {
   property bool indicatorAreaHovered: false
   property bool indicatorItemHovered: false
   readonly property bool alwaysShowIndicators: setting("alwaysShow", false) === true
-  readonly property bool revealInactiveIndicators: alwaysShowIndicators || indicatorAreaHovered || indicatorItemHovered || (bar && bar.centerSectionRevealHeld === true && bar.centerHoverRevealSuppressed !== true)
+  readonly property bool revealInactiveIndicators: alwaysShowIndicators || indicatorAreaHovered || indicatorItemHovered ||
+    !!(bar && (bar.cogitatorPeek === true || (bar.centerSectionRevealHeld === true && bar.centerHoverRevealSuppressed !== true)))
 
   signal refreshRequested()
 
@@ -430,6 +431,8 @@ BarWidget {
     Loader {
       id: indicatorSource
 
+      // The hidden orientation must not start duplicate status followers.
+      active: indicatorSlot.reportActiveState
       anchors.fill: parent
       source: indicatorSlot.indicatorId ? Qt.resolvedUrl("indicators/" + indicatorSlot.indicatorId + ".qml") : ""
       onLoaded: {

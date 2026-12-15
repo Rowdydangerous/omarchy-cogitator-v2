@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Settings must not redeploy/restart; palette must not add a source refresh."""
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -13,6 +14,133 @@ API = runpy.run_path(str(ROOT / "scripts/control-backend.py"))
 
 
 class TransitionTests(unittest.TestCase):
+    def wrapper(self, home, commands):
+        env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
+                   XDG_CONFIG_HOME=str(home / ".config"), COGITATOR_FOREGROUND="1")
+        return subprocess.run(["bash", "-c", '''source "$1/scripts/cogitator" --help >/dev/null
+omarchy() { echo "$*" >> "$HOME/native"; }
+export -f omarchy
+''' + commands, "_", str(ROOT)], env=env, capture_output=True, text=True, timeout=15)
+
+    def test_failed_theme_query_stops_before_install(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            for query in ("return 1", "printf '  '", "echo partial; return 1"):
+                result = self.wrapper(home, f'''
+omarchy() {{ {query}; }}
+cmd_install() {{ touch "$HOME/installed"; exit 1; }}
+cmd_enable
+''')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((home / "installed").exists())
+
+    def test_palette_refuses_foreign_and_edited_themes(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            theme = home / ".config/omarchy/themes/cogitator-amber"
+            switch = '''
+mkdir -p "$STATE_DIR"
+echo '{}' > "$SNAPSHOT"
+set_conf() { :; }
+prepare_config() { :; }
+cmd_palette amber
+'''
+            theme.mkdir(parents=True)
+            art = theme / "personal.png"
+            art.write_bytes(b"user artwork")
+            self.assertNotEqual(self.wrapper(home, switch).returncode, 0)
+            self.assertEqual(art.read_bytes(), b"user artwork")
+            self.assertFalse((home / "native").exists())
+            art.unlink()
+            theme.rmdir()
+            result = self.wrapper(home, switch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (theme / "colors.toml").write_text("# my theme")
+            self.assertNotEqual(self.wrapper(home, switch).returncode, 0)
+            self.assertEqual((theme / "colors.toml").read_text(), "# my theme")
+            (home / "native").unlink()
+            result = self.wrapper(home, 'python3 "$SOURCE_DIR/scripts/theme-install.py" uninstall amber "$VERSION"')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((home / "native").exists())
+
+    def test_failed_custom_render_preserves_last_complete_theme(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            render = 'python3 "$SOURCE_DIR/scripts/theme-install.py" install custom "$VERSION" '
+            result = self.wrapper(home, render + "'#12ff34'")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            theme = home / ".config/omarchy/themes/cogitator-custom"
+            grid = theme / "backgrounds/cogitator-custom-grid.png"
+            before = grid.read_bytes()
+            self.assertNotEqual(self.wrapper(home, render + "invalid").returncode, 0)
+            self.assertEqual(grid.read_bytes(), before)
+            result = self.wrapper(home, render + "'#ee2211'")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(grid.read_bytes(), before)
+            self.assertEqual(list(theme.parent.iterdir()), [theme])
+
+    def test_pristine_legacy_green_checkout_is_retained_during_migration(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            target = home / ".config/omarchy/themes/cogitator-green"
+            subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(ROOT), target], check=True, timeout=30)
+            subprocess.run(["git", "-C", target, "remote", "set-url", "origin", ROOT.as_uri()], check=True)
+            (target / ".cogitator-v2-installed").write_text("0.3.0\n")
+            install = 'python3 "$SOURCE_DIR/scripts/theme-install.py" install green "$VERSION"'
+            edit = target / "colors.toml"
+            original = edit.read_bytes()
+            edit.write_text("# operator changes")
+            self.assertNotEqual(self.wrapper(home, install).returncode, 0)
+            self.assertEqual(edit.read_text(), "# operator changes")
+            edit.write_bytes(original)
+            result = self.wrapper(home, install)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / ".cogitator-theme.json").is_file())
+            self.assertEqual(len(list(target.parent.glob(".cogitator-*/.git"))), 1)
+
+    def test_custom_color_refresh_updates_only_the_generated_grid(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            config = home / ".config/cogitator-v2/cogitator.conf"
+            config.parent.mkdir(parents=True)
+            current = home / ".local/state/omarchy/current"
+            current.mkdir(parents=True)
+            cmd = '''
+mkdir -p "$STATE_DIR"
+echo '{}' > "$SNAPSHOT"
+prepare_config() { :; }
+cmd_palette custom
+'''
+            palette = 'PALETTE="custom"  # operator comment\n'
+            config.write_text(palette + 'CUSTOM_PHOSPHOR="#00ff00"\n')
+            result = self.wrapper(home, cmd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            grid = home / ".config/omarchy/themes/cogitator-custom/backgrounds/cogitator-custom-grid.png"
+            (current / "theme.name").write_text("cogitator-custom")
+            (current / "background").symlink_to(grid)
+            config.write_text(palette + 'CUSTOM_PHOSPHOR="#ff00ff"\n')
+            (home / "native").unlink()
+            result = self.wrapper(home, cmd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("palette-backgrounds", (home / "native").read_text())
+            self.assertTrue(config.read_text().startswith(palette))
+
+    def test_failed_cleanup_keeps_restore_snapshot_for_retry(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            snapshot = home / "snapshot"
+            snapshot.write_text("{}")
+            for failure in ("remove_crt_snippet", "remove_window_chamfer", "set_background_if_changed"):
+                result = self.wrapper(home, f'''
+remove_crt_auto_service() {{ :; }}
+restore_herald() {{ :; }}
+restore_menu_overlay() {{ :; }}
+{failure}() {{ return 1; }}
+_unit_disable "$HOME/plugin" "$HOME/theme" stock wallpaper "$HOME/snapshot"
+''')
+                self.assertNotEqual(result.returncode, 0, failure)
+                self.assertTrue(snapshot.exists())
+
     def test_exact_native_github_coordinator_is_recognized_without_marker(self):
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)

@@ -47,7 +47,15 @@ def remember(palette, image, folder=None):
     elif hashlib.sha256(cache.read_bytes()).hexdigest() != digest:
         raise ValueError(f"Saved background copy differs; preserved: {cache}")
     record = folder / f"{palette}.json"
-    raw = json.dumps({"version": 1, "image": str(cache), "sha256": digest}, indent=2) + "\n"
+    selection = {"version": 1, "image": str(cache), "sha256": digest}
+    if palette == "custom":
+        custom = Path.home() / ".config/omarchy/themes/cogitator-custom"
+        grid = "backgrounds/cogitator-custom-grid.png"
+        receipt = custom / ".cogitator-theme.json"
+        if image == (custom / grid).resolve() and receipt.is_file():
+            if json.loads(receipt.read_text())["files"].get(grid) == digest:
+                selection["generatedGrid"] = True
+    raw = json.dumps(selection, indent=2) + "\n"
     if record.exists():
         previous = record.read_text()
         if previous == raw:
@@ -81,6 +89,8 @@ def selected_background(palette, theme_dir, folder=None):
         data = json.loads(record.read_text())
         if data.get("version") != 1:
             raise ValueError(f"Unknown saved background format: {record}")
+        if palette == "custom" and data.get("generatedGrid") is True:
+            return default_background(palette, theme_dir)
         image = Path(data["image"])
         if image.is_file():
             if hashlib.sha256(image.read_bytes()).hexdigest() != data["sha256"]:

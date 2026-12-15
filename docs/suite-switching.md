@@ -3,7 +3,7 @@
 ## Commands
 
 ```bash
-cogitator enable       # snapshot, install 37 roots, switch enabled components
+cogitator enable       # snapshot, install 40 roots, switch enabled components
 cogitator suite status # full journal: phase, selected plugins and original state
 cogitator apply        # deploy source changes without replacing the snapshot
 cogitator disable      # restore routes, layout, theme and background
@@ -108,6 +108,27 @@ Our clone uses a unique IPC target and a debounced inotify watcher so native
 visibility commands work even when their IPC nudge reaches the fallback.
 The watcher sleeps between filesystem events; it does not periodically poll.
 The packaged shell is not modified.
+
+Transparent bars sample the wallpaper for contrast. Palette, wallpaper, position
+and strip-size changes invalidate outstanding samples. The bar resamples the
+latest state after a stale lookup finishes and falls back to the current theme
+text on failure. Generated grids are flattened onto black before export; saved
+wallpapers are never rewritten to correct contrast.
+
+On Omarchy 4.6.1 the old `ScreenMoveRemap` type and shared hover fields
+are gone. A bar load failure can silently activate `omarchy.bar` instead,
+leaving cloned indicators without the bar's idle, night-light and DND proxies.
+Check `omarchy-shell shell listPlugins` for the **active** bar and compare
+`omarchy-shell idle status` with `omarchy-shell shell debugBarGeometry`.
+The replacement now provides its own hover signal and accepts either host
+widget interface. `tests/bar.py` exercises the staged Stay Awake widget through
+that interface, not just a placeholder slot.
+
+Deployment takes the installed stock active-only remote-session and
+passwordless warnings when available, retaining their native behavior.
+Explicit `items`/`indicators` lists still take precedence. Recording status
+uses the native recorder query where supported; dictation falls back to
+Voxtype's JSON stream when the old helper is absent.
 
 The bar baseline includes `centerBegin`, `centerEnd`, and tray-drawer sections
 from Omarchy 4.5.0-3. Existing entries in every section switch in place, retaining

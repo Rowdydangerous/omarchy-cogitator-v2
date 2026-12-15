@@ -267,6 +267,9 @@ def render_background(palette, out_path):
         "-compose", "multiply", "-composite",
         "-fill", rgba(normal, 0.05),
         "-draw", "circle 960,470 960,220",
+        # Match the shipped grids. The transparent bar's sampler otherwise
+        # composites the grid onto white and selects near-black text.
+        "-background", "black", "-alpha", "remove", "-alpha", "off", "-depth", "8",
         str(out_path),
     ], check=True)
     print(f"wrote {out_path.relative_to(ROOT)}")

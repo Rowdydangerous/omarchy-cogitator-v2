@@ -1,0 +1,25 @@
+name: Reliability
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixture dependencies
+        run: sudo apt-get update && sudo apt-get install -y imagemagick jq
+      - name: Check wrapper and isolated lifecycle fixtures
+        run: |
+          bash -n scripts/cogitator
+          for test in suite update transitions crt-auto opaque_wallpapers; do
+            timeout -k 5s 120s python3 "tests/$test.py"
+          done
+          for test in crt window-chamfer router clone-managed clone-restore; do
+            timeout -k 5s 60s bash "tests/$test.sh"
+          done

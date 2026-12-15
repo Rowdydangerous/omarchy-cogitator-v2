@@ -117,6 +117,18 @@ class SuspensionTests(unittest.TestCase):
         self.assertFalse(self.suspension.reconcile(False))
         self.assertTrue(self.receipt.exists())
 
+    def test_retired_instance_does_not_keep_another_watcher_retrying(self):
+        with patch.dict(API["restore_pending"].__globals__, {"RUNTIME": self.directory}), \
+                patch("subprocess.run", side_effect=FileNotFoundError) as query, patch("time.sleep"):
+            _, old = API["runtime_suspension"]("retired")
+            old.remember()
+            self.assertTrue(API["restore_pending"](exclude="active"))
+            query.assert_not_called()
+            self.assertTrue(old.receipt.exists())
+            # Explicit recovery still reports an unreachable compositor.
+            self.assertFalse(API["restore_pending"]())
+            self.assertTrue(old.receipt.exists())
+
     def test_empty_shader_without_receipt_is_not_owned(self):
         self.compositor.current = ""
         self.suspension.reconcile(True)

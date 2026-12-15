@@ -1,0 +1,27 @@
+  readonly property Services.AppLibrary appLibrary: Services.AppLibrary {}
+  readonly property var defaultDockConfig: defaults.value || ({})
+  readonly property var dockConfig: user.value || defaultDockConfig
+
+  component DockSettings: FileView {
+    property var value: null
+    watchChanges: true
+    onFileChanged: reload()
+    onLoaded: {
+      try {
+        var config = JSON.parse(text())
+        value = config.version === 1 ? (config.dock || {}) : null
+      } catch (error) {
+        console.warn("Cogitator dock: retaining last valid settings", error)
+      }
+    }
+    onLoadFailed: value = null
+  }
+  DockSettings {
+    id: defaults
+    path: Quickshell.env("OMARCHY_PATH") + "/config/omarchy/shell.json"
+  }
+  DockSettings {
+    id: user
+    path: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
+    printErrors: false
+  }

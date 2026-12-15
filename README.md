@@ -1,6 +1,6 @@
 # omarchy-cogitator — Imperial Cogitator Shell
 
-**A 40K cogitator that happens to run Linux.** Green-phosphor displays, machine-spirit communiques, industrial frames, and Mechanicus-styled widgets for Omarchy 4.x / Quickshell.
+**A 40K cogitator that happens to run Linux.** An unofficial Warhammer 40,000 (Warhammer 40K) desktop inspired by the Adeptus Mechanicus. Green-phosphor displays, machine-spirit communiqués and grimdark industrial frames for Omarchy 4.x / Quickshell.
 
 [![Imperium desktop with Aquila wallpaper, industrial bar icons and the interactive Auspex console](docs/screenshots/current/imperium.webp)](docs/screenshots/current/imperium.webp)
 
@@ -12,6 +12,15 @@
 - **Interactive Auspex** — clickable readouts, measured CPU/memory histories, a factual observation log, and event-driven machine-spirit commentary with Hold/Resume.
 - **Four palettes** — Imperium, Ryza, Holy Mars, and Metalica, each remembering its own wallpaper.
 - **Reversible engagement** — restore your previous theme, widget selection, and bar layout when you disengage.
+
+### Omarchy 4.6
+
+- Applications can temporarily prevent idle lock and screensaving without changing your manual **Stay Awake** setting.
+- The recording ring pulses with the microphone linked to the recorder in PipeWire. Desktop-only recordings keep a still ring.
+- **Camera Optics** appears while a tuned camera is active. **Elsewhen** keeps your cities and globe. Its stock place and weather features use Open-Meteo; configured GitHub handles use GitHub profiles and avatars.
+- The **Application Dock** uses a chamfered glass shelf, diamond launcher and framed menus. Your pins, edge, visibility and clear-background preference still come from Omarchy.
+
+Enable Camera or Elsewhen in your stock bar layout before engaging to include them. If updating an engaged installation, disengage and re-engage once to select newly supported components. Refresh alone preserves the current routes.
 
 [Usage](#usage) · [Updating](#updating) · [Control widget](docs/control-widget.md) · [Settings](#settings) · [Palettes](#palettes) · [Wallpapers](#make-your-own-background) · [Architecture](docs/architecture.md)
 
@@ -98,7 +107,7 @@ Older development captures remain in [the screenshot archive](docs/screenshots/)
 
 ## Current phase
 
-Stock-based replacement suite: `cogitator enable` installs all 37 plugins and
+Stock-based replacement suite: `cogitator enable` installs all 40 plugins and
 switches the currently enabled components to their Cogitator replacements.
 Unused widgets and disabled services stay off. Existing custom clone files,
 repeated widget instances, settings and bar placement are preserved.
@@ -121,7 +130,7 @@ Theme transitions run in the background and may restart terminals; check
 `cogitator status` afterward. Keep the source checkout available.
 
 The marketplace/native plugin install adds the **coordinator service only**.
-It does not run repository scripts or automatically install the 37-plugin suite;
+It does not run repository scripts or automatically install the 40-plugin suite;
 use the wrapper above for the full experience shown in the screenshots.
 
 To restore your previous desktop, run `cogitator disable`. To remove Cogitator

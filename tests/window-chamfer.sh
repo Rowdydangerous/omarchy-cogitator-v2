@@ -22,6 +22,9 @@ load() {
 }
 load
 LUA="$HOME/.config/hypr/looknfeel.lua"
+mv "$LUA" "$fake/target"
+ln -s ../../target "$LUA"
+chmod 640 "$fake/target"
 
 # Install: markers + corner value + backup + reload, exactly one block.
 ensure_window_chamfer
@@ -33,10 +36,23 @@ compgen -G "$LUA.bak.*" >/dev/null || exit 1
 : > "$FAKE_CALLS"
 ensure_window_chamfer
 grep -c "cogitator-v2-chamfer-begin" "$LUA" | grep -q "^1$" || exit 1
+[[ ! -s $FAKE_CALLS ]]
+printf 'WINDOW_CHAMFER="true"\nWINDOW_CORNER="22"\n' > "$CONF_FILE"
+printf 'rounding = 7' >> "$LUA"
+ensure_window_chamfer
+[[ -L $LUA && $(stat -c %a "$fake/target") == 640 ]]
+grep -q "rounding = 22" "$fake/target"
+backups=("$LUA".bak.*)
+[[ ${#backups[@]} == 2 ]]
+for backup in "${backups[@]}"; do
+  [[ ! -L $backup && $(stat -c %a "$backup") == 640 ]]
+done
 
 # Disabled flag removes the block and restores the fixture.
 printf 'WINDOW_CHAMFER="false"\nWINDOW_CORNER="18"\n' > "$fake/.config/cogitator-v2/cogitator.conf"
 ensure_window_chamfer
+[[ -L $LUA ]]
+printf -- '-- fixture looknfeel.lua\nrounding = 7' | cmp - "$fake/target"
 grep -q "cogitator-v2" "$LUA" && exit 1
 grep -q "fixture" "$LUA" || exit 1
 
@@ -49,5 +65,13 @@ grep -q "rounding = 14" "$LUA" || exit 1
 remove_window_chamfer
 grep -q "cogitator-v2" "$LUA" && exit 1
 grep -q "fixture" "$LUA" || exit 1
+
+printf '%s\nrounding = 9\n' "$CHAMFER_BEGIN" > "$LUA"
+cp "$LUA" "$fake/original"
+: > "$FAKE_CALLS"
+if ensure_window_chamfer 2>"$fake/error"; then exit 1; fi
+if remove_window_chamfer 2>"$fake/error"; then exit 1; fi
+cmp "$LUA" "$fake/original"
+[[ ! -s $FAKE_CALLS ]]
 
 printf 'Window chamfer test passed.\n'

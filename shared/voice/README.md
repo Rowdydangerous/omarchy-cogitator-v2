@@ -54,7 +54,7 @@ journal intact and requires no theme switch.
 
 `tests/voice.py` checks predicates/actions, live names and password text,
 multiline bindings, status/profile lookup, menu search/selection contracts,
-all 37 plugin manifests and unchanged model JS, and QML lint regressions.
+all 40 plugin manifests and unchanged model JS, and QML lint regressions.
 Shared frame copies receive the same dialogue vocabulary.
 
 The source inventory includes review candidates that are protocol tokens or

@@ -36,6 +36,15 @@ reinstalls and removed/moved source files. Disabling also remembers the current
 choice so it can be restored on the next enable. This works through Cogitator's
 controller and CLI; it does not install a hook for arbitrary native theme changes.
 
+Changing custom phosphor re-renders the verified generated grid. A selected
+personal image remains independent of that color. The wrapper renders custom
+themes in a temporary directory, then publishes the validated tree with a
+content receipt. Edited, foreign or unverifiable theme directories are left
+in place; move them aside before retrying. An exact legacy copy can be adopted
+on selection. A pristine legacy green checkout from the same source is retained
+beside the new theme under the hidden `.cogitator-theme-*` path printed during
+migration. Uninstall removes only themes matching their receipts.
+
 Packaged defaults are used only when a palette has no saved selection:
 
 | Palette | Default artwork |

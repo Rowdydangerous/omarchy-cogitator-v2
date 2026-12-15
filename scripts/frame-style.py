@@ -2,11 +2,13 @@
 """Package shared frame chrome into each installed plugin, retaining stock logic."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
+OMARCHY_PATH = Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy"))
 HOST_TYPES = ("KeyboardPanel", "PopupCard", "ConfirmDialog", "SpeedTestOverlay", "PanelToolTip")
 
 
@@ -68,6 +70,20 @@ def apply_frames(stage, root=ROOT):
                                     "CogitatorFrames.FrameSurface {\n        anchors.centerIn: parent\n        width: content.implicitWidth + 40")
             styled = styled.replace("height: content.implicitHeight", "height: content.implicitHeight + 40")
             styled = styled.replace("id: content\n          anchors.fill: parent", "id: content\n          anchors.fill: parent\n          anchors.margins: 20")
+        elif name == "dock":
+            styled = styled.replace("BorderSurface {", "CogitatorFrames.FrameSurface {\n      cutSize: 14")
+            if file.name == "DockWindow.qml":
+                styled = styled.replace("Rectangle {\n    readonly property int inset:",
+                    "CogitatorFrames.FrameSurface {\n    cutSize: 10\n    drawFlares: false\n    readonly property int inset:")
+                styled = styled.replace("Commons.Color.background, 0.35", "Commons.Color.background, 0.78")
+                styled = styled.replace("radius: Math.max(1, Math.round(parent.square * 0.2))", "rotation: 45")
+            if file.name == "Dock.qml":
+                # Service clones get neither the private host AppLibrary nor
+                # shellConfig. Use a local library and watch both config layers.
+                styled = 'import qs.services as Services\n' + styled
+                start = styled.index("  readonly property var appLibrary:")
+                end = styled.index("  readonly property string position:", start)
+                styled = styled[:start] + (root / "overlays/dock/config.qml.in").read_text() + styled[end:]
         elif name == "bar":
             styled = styled.replace("BorderSurface {\n        id: tooltipBubble", "CogitatorFrames.FrameSurface {\n        id: tooltipBubble\n        x: 6; y: 6")
             styled = styled.replace("Math.ceil(tooltipBubble.implicitWidth)", "Math.ceil(tooltipBubble.implicitWidth) + 12")
@@ -79,6 +95,12 @@ def apply_frames(stage, root=ROOT):
             changed.append(str(file.relative_to(stage)))
     if changed:
         shutil.copytree(shared, stage / "frames", dirs_exist_ok=True)
+        if name == "elsewhen":
+            # The globe relies on 4.6's lazy content loader.
+            panel = (OMARCHY_PATH / "shell/Ui/KeyboardPanel.qml").read_text()
+            if "property Item loadedContent:" in panel:
+                (stage / "frames/KeyboardPanel.qml").write_text(
+                    "import qs.Ui\n" + panel.replace("BorderSurface {", "FrameSurface {"))
     return changed
 
 
